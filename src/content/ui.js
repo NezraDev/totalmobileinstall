@@ -14,6 +14,8 @@ export const formCopy = {
     serviceId: 'Service needed',
     requestType: 'Type of request',
     vehicle: 'Vehicle year, make, and model',
+    vinNumber: 'VIN Number',
+    plateNumber: 'Plate No.',
     location: 'Service address or ZIP code',
     preferredDate: 'Preferred date (optional)',
     message: 'Anything else we should know? (optional)',
@@ -22,6 +24,8 @@ export const formCopy = {
   selectService: 'Select a service',
   notAvailable: 'Not available as of now',
   vehicleHint: 'For example: 2022 Toyota Camry',
+  vinHint: 'Find the VIN on your registration or driver-side dashboard.',
+  plateHint: 'Include the state if known, for example: ABC123 (LA).',
   locationHint: 'For mobile service within 40 miles of New Orleans',
   dateHint:
     'Requested date only. Times are confirmed by the team in Central Time.',

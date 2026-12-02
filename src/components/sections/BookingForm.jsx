@@ -20,6 +20,8 @@ const fieldSteps = {
   requestType: 1,
   location: 1,
   vehicle: 2,
+  vinNumber: 2,
+  plateNumber: 2,
   preferredDate: 2,
   fullName: 3,
   phone: 3,
@@ -49,6 +51,8 @@ export default function BookingForm({
     serviceId: selectedInitialService?.id || '',
     requestType: '',
     vehicle: '',
+    vinNumber: '',
+    plateNumber: '',
     location: initialLocation,
     preferredDate: '',
     message: '',
@@ -73,9 +77,31 @@ export default function BookingForm({
     });
     if (status === 'failed') setStatus('idle');
   }
-  const buildPayload = () => values;
+  const vehicleIdentifiers = [
+    values.vinNumber.trim() && `VIN Number: ${values.vinNumber.trim()}`,
+    values.plateNumber.trim() && `Plate No.: ${values.plateNumber.trim()}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const messageMaxLength =
+    3000 - (vehicleIdentifiers.length + (vehicleIdentifiers ? 2 : 0));
+  const buildPayload = () => {
+    const { vinNumber, plateNumber, ...payload } = values;
+    // Include identifiers through the existing message field without changing
+    // the working email client, endpoint, or sender configuration.
+    return {
+      ...payload,
+      message: [vehicleIdentifiers, values.message]
+        .filter(Boolean)
+        .join('\n\n'),
+    };
+  };
   function validate(payload) {
     const nextErrors = validateContactRequest(payload);
+    if (!values.vinNumber.trim())
+      nextErrors.vinNumber = 'Enter your vehicle VIN number.';
+    if (!values.plateNumber.trim())
+      nextErrors.plateNumber = 'Enter your vehicle plate number.';
     if (
       payload.preferredDate &&
       payload.preferredDate <
@@ -169,6 +195,8 @@ export default function BookingForm({
             phone: 'tel',
             email: 'email',
             vehicle: 'off',
+            vinNumber: 'off',
+            plateNumber: 'off',
             location: 'street-address',
           }[name]
         }
@@ -183,9 +211,15 @@ export default function BookingForm({
               : undefined
         }
         maxLength={
-          { fullName: 100, phone: 30, email: 254, vehicle: 160, location: 200 }[
-            name
-          ]
+          {
+            fullName: 100,
+            phone: 30,
+            email: 254,
+            vehicle: 160,
+            vinNumber: 17,
+            plateNumber: 20,
+            location: 200,
+          }[name]
         }
         min={
           name === 'preferredDate'
@@ -344,6 +378,8 @@ export default function BookingForm({
             )}
           </fieldset>
           {field('vehicle', 'text', true, c.vehicleHint)}
+          {field('vinNumber', 'text', true, c.vinHint)}
+          {field('plateNumber', 'text', true, c.plateHint)}
           {field(
             'location',
             'text',
@@ -364,7 +400,7 @@ export default function BookingForm({
               rows="4"
               value={values.message}
               onChange={update}
-              maxLength="3000"
+              maxLength={messageMaxLength}
               aria-invalid={Boolean(errors.message)}
               aria-describedby={
                 errors.message ? `${formId}-message-error` : undefined

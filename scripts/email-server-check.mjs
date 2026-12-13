@@ -29,7 +29,7 @@ const valid = {
   serviceId: 'windshield-replacement',
   requestType: 'appointment',
   preferredDate: openDay,
-  preferredWindow: 'midday',
+  preferredWindow: '1000-1300',
   vehicle: '2022 Toyota Camry',
   location: '70119',
   website: '',

@@ -106,6 +106,14 @@ const C = {
   calChipOk: 'bg-[#ddf4e6] text-[#0b6b34]',
   calDot: 'size-1.5 rounded-full sm:hidden',
   agendaItem: `flex w-full cursor-pointer items-center gap-4 px-5 py-3.5 text-left transition-colors hover:bg-[#f7f8fd] ${ring} focus-visible:ring-inset`,
+  calClosed: 'bg-[#f6f7fa] text-[#8a90aa]',
+  schedRow: 'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:gap-3',
+  schedDay: `inline-flex h-10 min-w-[3.25rem] cursor-pointer items-center justify-center rounded-lg border border-line-strong bg-white px-3 text-sm font-semibold text-ink-2 transition-colors hover:border-navy has-checked:border-navy has-checked:bg-navy has-checked:text-white has-focus-visible:ring-3 has-focus-visible:ring-royal/30 has-disabled:cursor-default has-disabled:opacity-60`,
+  schedChip: 'inline-flex h-8 items-center gap-1 rounded-full border border-line bg-[#f8f9fc] pr-1 pl-3 text-[13px] font-medium',
+  schedChipX: `grid size-6 cursor-pointer place-items-center rounded-full text-muted hover:bg-[#fde4e4] hover:text-[#a10002] ${ring}`,
+  schedIconBtn: `grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg border border-line-strong bg-white text-muted transition-colors hover:border-[#a10002] hover:text-[#a10002] disabled:cursor-default disabled:opacity-40 ${ring}`,
+  schedH: 'text-sm font-semibold text-ink',
+  schedHint: 'mt-0.5 text-[13px] text-muted',
   toast: 'pointer-events-auto flex animate-rise items-center gap-3 rounded-xl bg-night px-4 py-3 text-sm text-white shadow-pop motion-reduce:animate-none',
   toastBad: 'pointer-events-auto flex animate-rise items-center gap-3 rounded-xl bg-[#a10002] px-4 py-3 text-sm text-white shadow-pop motion-reduce:animate-none',
 };
@@ -281,6 +289,7 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 <h2 class="min-w-44 text-center font-display text-lg font-semibold" id="cal-title" aria-live="polite"></h2>
 <button class="${C.secondary} ${C.small} px-2.5" id="cal-next" aria-label="Next month"><span class="-rotate-90">${ICON.chev}</span></button>
 <button class="${C.secondary} ${C.small}" id="cal-today">Today</button>
+<button class="${C.secondary} ${C.small}" id="cal-schedule">${ICON.settings}<span>Booking schedule</span></button>
 </div>
 <div class="flex items-center gap-4 text-[13px] text-muted"><span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-[#f5c451]"></span>Requested</span><span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-[#16a058]"></span>Confirmed (booked)</span></div>
 </div>
@@ -363,6 +372,44 @@ ${label('Confirm new password', `<input class="${C.input}" id="pw-confirm" type=
 </section>
 
 <section id="p-settings" hidden>
+<div class="${C.card} mb-6 p-6" id="schedule-card">
+<div class="flex flex-wrap items-start justify-between gap-3">
+<div><h2 class="font-display text-lg font-semibold">Booking schedule</h2>
+<p class="mt-1 max-w-[62ch] text-sm text-muted">What customers can pick in the website's appointment calendar. Saved changes show on the website straight away. Times are New Orleans time; each window takes one job.</p></div>
+<p class="rounded-lg bg-[#eef1ff] px-3 py-2 text-[13px] text-navy" id="sched-preview" aria-live="polite"></p>
+</div>
+<p class="${C.alertInfo}" id="sched-readonly" hidden>Only the owner, or someone with “Edit booking schedule”, can change these.</p>
+<div class="mt-6 grid gap-8 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+<fieldset class="min-w-0">
+<legend class="${C.schedH}">Time windows</legend>
+<p class="${C.schedHint}">Up to 8. Changing a window's times doesn't move bookings already made; they keep their time.</p>
+<div class="mt-4 grid gap-3" id="sched-windows"></div>
+<button type="button" class="${C.secondary} ${C.small} mt-3" id="sched-add">+ Add window</button>
+</fieldset>
+<div class="grid content-start gap-7">
+<fieldset>
+<legend class="${C.schedH}">Working days</legend>
+<p class="${C.schedHint}">Customers can only book these days.</p>
+<div class="mt-3 flex flex-wrap gap-2" id="sched-days"></div>
+</fieldset>
+<div class="grid gap-4 sm:grid-cols-2">
+<label><span class="${C.label}">Book up to (days ahead)</span><input class="${C.input}" type="number" inputmode="numeric" min="1" max="180" step="1" id="sched-ahead"></label>
+<label><span class="${C.label}">Same-day notice (hours)</span><input class="${C.input}" type="number" inputmode="numeric" min="0" max="72" step="1" id="sched-lead"></label>
+</div>
+<fieldset>
+<legend class="${C.schedH}">Closed dates</legend>
+<p class="${C.schedHint}">Holidays or days the crew is off. No bookings on these dates.</p>
+<div class="mt-3 flex gap-2"><input class="${C.input} max-w-52" type="date" id="sched-closed-date" aria-label="Date to close"><button type="button" class="${C.secondary} shrink-0" id="sched-closed-add">Add date</button></div>
+<div class="mt-3 flex flex-wrap gap-2" id="sched-closed-list"></div>
+</fieldset>
+</div>
+</div>
+<p class="${C.alert}" id="sched-error" role="alert"></p>
+<div class="mt-6 flex flex-col-reverse gap-2 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-end">
+<button type="button" class="${C.secondary}" id="sched-reset">Use the default schedule</button>
+<button type="button" class="${C.primary}" id="sched-save">Save schedule</button>
+</div>
+</div>
 <div class="grid gap-6 xl:grid-cols-2">
 <div class="${C.card} p-6">
 <h2 class="font-display text-lg font-semibold">Display</h2>
@@ -402,7 +449,7 @@ const script = `
 var C=__C__,ICON=__ICON__;
 var $=function(id){return document.getElementById(id)};
 var $$=function(sel,root){return [].slice.call((root||document).querySelectorAll(sel))};
-var LABELS={'requests.view':'View requests','requests.edit':'Edit status and notes','requests.delete':'Delete requests','team.manage':'Manage team'};
+var LABELS={'requests.view':'View requests','requests.edit':'Edit status and notes','requests.delete':'Delete requests','team.manage':'Manage team','schedule.manage':'Edit booking schedule'};
 var ROLE_HELP={viewer:'Viewer: can see requests.',editor:'Editor: can see requests and update their status and notes.',manager:'Manager: full access to requests, and can invite and manage the team.',custom:'Custom: choose exactly what this person can do.'};
 var STATUSES=['new','contacted','booked','closed','spam'];
 var TITLES={overview:'Overview',requests:'Requests',calendar:'Calendar',team:'Team',profile:'Profile',settings:'Settings'};
@@ -476,7 +523,7 @@ function go(page,status){
   if(page==='requests')loadRequests();
   if(page==='team')loadTeam();
   if(page==='profile')renderProfile();
-  if(page==='settings')renderSettings();
+  if(page==='settings'){renderSettings();loadScheduleSettings()}
   if(page==='calendar')loadCalendar();
   window.scrollTo(0,0);
 }
@@ -708,9 +755,8 @@ function dayOf(s){return new Date(s+'T12:00:00Z')}
 function addDay(s,n){var d=dayOf(s);d.setUTCDate(d.getUTCDate()+n);return dayStr(d)}
 function todayCentral(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
 function dayLabel(s,o){return new Intl.DateTimeFormat('en-US',Object.assign({timeZone:'UTC'},o||{weekday:'long',month:'long',day:'numeric'})).format(dayOf(s))}
-var WINDOW_ORDER={morning:0,midday:1,afternoon:2};
-var WINDOW_SHORT={morning:'7–10',midday:'10–1',afternoon:'1–5'};
-var WINDOW_TIME={morning:'7–10 AM',midday:'10 AM–1 PM',afternoon:'1–5 PM'};
+function startOf(id){return id&&id.length===9?clock(Number(id.slice(0,2))*60+Number(id.slice(2,4))):''}
+function openDay(d,sc){return !!sc&&sc.days.indexOf(dayOf(d).getUTCDay())>=0&&sc.closedDates.indexOf(d)<0}
 function confirmed(r){return r.status==='booked'}
 function loadCalendar(){
   var today=todayCentral();
@@ -724,14 +770,14 @@ function loadCalendar(){
     grid.removeAttribute('aria-busy');
     if(b.status===401)return start();
     if(!b.rows){$('cal-error').textContent=b.error||'Could not load appointments.';b.rows=[]}
-    cal.rows=b.rows.sort(function(a,c){return a.preferred_date===c.preferred_date?WINDOW_ORDER[a.preferred_window]-WINDOW_ORDER[c.preferred_window]:(a.preferred_date<c.preferred_date?-1:1)});
+    cal.rows=b.rows;cal.schedule=b.schedule||null;
     grid.textContent='';
     days.forEach(function(d){
       var items=cal.rows.filter(function(r){return r.preferred_date===d});
-      var out=d.slice(0,7)!==cal.month;
-      var cell=el('button',{type:'button',class:C.calDay+(out?' '+C.calDayOut:''),'aria-pressed':String(d===cal.selected),'aria-label':dayLabel(d)+', '+(items.length?items.length+' appointment'+(items.length===1?'':'s'):'no appointments')},[
+      var out=d.slice(0,7)!==cal.month,closed=cal.schedule&&!openDay(d,cal.schedule);
+      var cell=el('button',{type:'button',class:C.calDay+(out?' '+C.calDayOut:closed?' '+C.calClosed:''),'aria-pressed':String(d===cal.selected),'aria-label':dayLabel(d)+', '+(items.length?items.length+' appointment'+(items.length===1?'':'s'):'no appointments')+(closed?', closed for bookings':'')},[
         el('span',{class:'flex items-center justify-between gap-1'},[el('span',{class:C.calNum+(d===today?' '+C.calToday:''),text:String(Number(d.slice(8)))}),items.length?el('span',{class:'flex gap-0.5'},items.map(function(r){return el('span',{class:C.calDot+' '+(confirmed(r)?'bg-[#16a058]':'bg-[#f5c451]')})})):null])
-      ].concat(items.slice(0,3).map(function(r){return el('span',{class:C.calChip+' '+(confirmed(r)?C.calChipOk:C.calChipReq),text:WINDOW_SHORT[r.preferred_window]+' '+r.full_name})}),items.length>3?[el('span',{class:'hidden px-1.5 text-xs font-medium text-muted sm:block',text:'+'+(items.length-3)+' more'})]:[]));
+      ].concat(items.slice(0,3).map(function(r){return el('span',{class:C.calChip+' '+(confirmed(r)?C.calChipOk:C.calChipReq),text:startOf(r.preferred_window)+' '+r.full_name})}),items.length>3?[el('span',{class:'hidden px-1.5 text-xs font-medium text-muted sm:block',text:'+'+(items.length-3)+' more'})]:[]));
       cell.onclick=function(){cal.selected=d;$$('[aria-pressed]',grid).forEach(function(n){n.setAttribute('aria-pressed','false')});cell.setAttribute('aria-pressed','true');renderAgenda()};
       grid.appendChild(cell);
     });
@@ -741,11 +787,12 @@ function loadCalendar(){
 function renderAgenda(){
   var d=cal.selected,items=cal.rows.filter(function(r){return r.preferred_date===d});
   $('agenda-title').textContent=dayLabel(d);
-  $('agenda-sub').textContent=items.length?items.length+' of 3 windows held':'All three windows are free.';
+  var total=cal.schedule&&openDay(d,cal.schedule)?cal.schedule.windows.length:0;
+  $('agenda-sub').textContent=!total?(items.length?items.length+' held · closed for new bookings':'Closed for bookings.'):items.length?items.length+' of '+total+' window'+(total===1?'':'s')+' held':(total===1?'The window is free.':'All '+total+' windows are free.');
   var box=$('agenda');box.textContent='';
   if(!items.length){box.appendChild(emptyState('Nothing booked','Requests that choose this day appear here.'));return}
   items.forEach(function(r){var b=el('button',{class:C.agendaItem},[
-    el('span',{class:'w-20 shrink-0'},[el('span',{class:'block text-sm font-semibold',text:cap(r.preferred_window)}),el('span',{class:'block text-xs text-muted',text:WINDOW_TIME[r.preferred_window]||''})]),
+    el('span',{class:'w-24 shrink-0'},[el('span',{class:'block truncate text-sm font-semibold',text:r.window_name||''}),el('span',{class:'block text-xs text-muted',text:r.window_time||''})]),
     el('span',{class:'min-w-0 flex-1'},[el('span',{class:C.main,text:r.full_name}),el('span',{class:C.sub,text:r.service_name+' · '+r.location})]),
     pill(confirmed(r)?'booked':'contacted',confirmed(r)?'Confirmed':'Requested')]);
     b.onclick=function(){openRequest(r)};box.appendChild(b)});
@@ -753,6 +800,90 @@ function renderAgenda(){
 $('cal-prev').onclick=function(){var d=dayOf(cal.month+'-01');d.setUTCMonth(d.getUTCMonth()-1);cal.month=dayStr(d).slice(0,7);cal.selected=cal.month+'-01';loadCalendar()};
 $('cal-next').onclick=function(){var d=dayOf(cal.month+'-01');d.setUTCMonth(d.getUTCMonth()+1);cal.month=dayStr(d).slice(0,7);cal.selected=cal.month+'-01';loadCalendar()};
 $('cal-today').onclick=function(){cal.month='';loadCalendar()};
+$('cal-schedule').onclick=function(){location.hash='settings';go('settings')};
+
+// ---- booking schedule (Settings) ----
+var sched=null,schedDefaults=null;
+var DAY_SHORT=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],DAY_LONG=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+function mins(t){return Number(t.slice(0,2))*60+Number(t.slice(3,5))}
+function clock(m,period){var h=Math.floor(m/60)%24,mm=m%60,t=String(h%12||12)+(mm?':'+String(mm).padStart(2,'0'):'');return period===false?t:t+' '+(h<12?'AM':'PM')}
+function timeOptions(current){var list=[];for(var m=5*60;m<=22*60;m+=15)list.push(m);var c=current?mins(current):null;if(c!=null&&list.indexOf(c)<0){list.push(c);list.sort(function(a,b){return a-b})}
+  return list.map(function(m){var v=String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');return el('option',{value:v,text:clock(m)})})}
+function schedPreview(){
+  if(!sched)return;var d=sched.days,ws=sched.windows.filter(function(w){return w.start&&w.end});
+  var run=d.length>2&&d.every(function(x,i){return i===0||x===d[i-1]+1});
+  var days=d.length===7?'Every day':!d.length?'No days':run?DAY_SHORT[d[0]]+'–'+DAY_SHORT[d[d.length-1]]:d.map(function(x){return DAY_SHORT[x]}).join(', ');
+  var hours=ws.length?', '+clock(Math.min.apply(null,ws.map(function(w){return mins(w.start)})))+' to '+clock(Math.max.apply(null,ws.map(function(w){return mins(w.end)}))):'';
+  $('sched-preview').textContent='Customers see: '+days+hours+' · '+sched.windows.length+' window'+(sched.windows.length===1?'':'s')}
+function renderSchedule(){
+  var edit=can('schedule.manage');$('sched-readonly').hidden=edit;
+  var box=$('sched-windows');box.textContent='';
+  sched.windows.forEach(function(w,i){
+    var name=el('input',{class:C.input,type:'text',maxlength:'24',value:w.name,'aria-label':'Window '+(i+1)+' name',placeholder:'Morning'});
+    name.oninput=function(){w.name=name.value;del.setAttribute('aria-label','Remove '+(w.name||'window '+(i+1)));schedPreview()};
+    var pick=function(key,label){var s=el('select',{class:C.select,'aria-label':'Window '+(i+1)+' '+label},timeOptions(w[key]));s.value=w[key];s.onchange=function(){w[key]=s.value;schedPreview()};
+      return el('label',{class:'min-w-0'},[el('span',{class:C.label+' sm:hidden',text:cap(label)}),el('span',{class:C.selectWrap},[s,el('span',{class:C.selectIcon,html:ICON.chev})])])};
+    var del=el('button',{type:'button',class:C.schedIconBtn,'aria-label':'Remove '+(w.name||'window '+(i+1)),html:ICON.close});
+    del.disabled=!edit||sched.windows.length<2;
+    del.onclick=function(){sched.windows.splice(i,1);renderSchedule()};
+    box.appendChild(el('div',{class:C.schedRow},[
+      el('label',{class:'col-span-3 min-w-0 sm:col-span-1'},[el('span',{class:C.label+(i?' sm:sr-only':''),text:'Name'}),name]),
+      (function(){var n=pick('start','starts');if(i===0)n.firstChild.className=C.label;return n})(),
+      (function(){var n=pick('end','ends');if(i===0)n.firstChild.className=C.label;return n})(),
+      del]));
+  });
+  $('sched-add').disabled=!edit||sched.windows.length>=8;
+  var days=$('sched-days');days.textContent='';
+  [1,2,3,4,5,6,0].forEach(function(d){
+    var cb=el('input',{type:'checkbox',class:'sr-only'});cb.checked=sched.days.indexOf(d)>=0;
+    cb.onchange=function(){sched.days=cb.checked?sched.days.concat(d):sched.days.filter(function(x){return x!==d});sched.days.sort(function(a,b){return a-b});schedPreview()};
+    days.appendChild(el('label',{class:C.schedDay,title:DAY_LONG[d]},[cb,el('span',{text:DAY_SHORT[d]}),el('span',{class:'sr-only',text:' ('+DAY_LONG[d]+')'})]));
+  });
+  $('sched-ahead').value=sched.daysAhead;$('sched-lead').value=sched.leadHours;
+  var list=$('sched-closed-list');list.textContent='';
+  if(!sched.closedDates.length)list.appendChild(el('p',{class:'text-[13px] text-muted',text:'No closed dates.'}));
+  sched.closedDates.forEach(function(d){
+    var x=el('button',{type:'button',class:C.schedChipX,'aria-label':'Remove '+dayLabel(d,{weekday:'short',month:'short',day:'numeric',year:'numeric'}),html:ICON.close});
+    x.disabled=!edit;x.onclick=function(){sched.closedDates=sched.closedDates.filter(function(y){return y!==d});renderSchedule()};
+    list.appendChild(el('span',{class:C.schedChip},[dayLabel(d,{weekday:'short',month:'short',day:'numeric',year:'numeric'}),x]));
+  });
+  $$('input,select,button',$('schedule-card')).forEach(function(n){if(!edit)n.disabled=true});
+  schedPreview();
+}
+function loadScheduleSettings(){
+  $('sched-error').textContent='';
+  api('/api/admin/schedule').then(function(b){
+    if(b.status===401)return start();
+    if(!b.schedule){$('sched-error').textContent=b.error||'Could not load the booking schedule.';return}
+    sched=JSON.parse(JSON.stringify(b.schedule));schedDefaults=b.defaults;renderSchedule();
+  });
+}
+$('sched-add').onclick=function(){
+  var last=sched.windows[sched.windows.length-1],s=last?Math.min(mins(last.end),21*60):8*60,e=Math.min(s+120,22*60);
+  var hhmm=function(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+  sched.windows.push({name:'',start:hhmm(s),end:hhmm(e)});renderSchedule();
+  var inputs=$$('#sched-windows input[type=text]');inputs[inputs.length-1].focus();
+};
+$('sched-ahead').oninput=function(){sched.daysAhead=Number($('sched-ahead').value)};
+$('sched-lead').oninput=function(){sched.leadHours=Number($('sched-lead').value)};
+$('sched-closed-add').onclick=function(){
+  var d=$('sched-closed-date').value;if(!d)return $('sched-closed-date').focus();
+  if(sched.closedDates.indexOf(d)<0){sched.closedDates.push(d);sched.closedDates.sort()}
+  $('sched-closed-date').value='';renderSchedule();$('sched-closed-date').focus();
+};
+$('sched-reset').onclick=function(){
+  confirmBox({title:'Use the default schedule?',text:'Mon–Fri with Morning, Midday and Afternoon windows, 60 days ahead and 2 hours notice. Your closed dates are kept. Nothing changes on the website until you save.',ok:'Use defaults'}).then(function(ok){
+    if(!ok)return;var keep=sched.closedDates;sched=JSON.parse(JSON.stringify(schedDefaults));sched.closedDates=keep;renderSchedule()});
+};
+$('sched-save').onclick=function(){
+  var b=$('sched-save');b.disabled=true;$('sched-error').textContent='';
+  api('/api/admin/schedule','PUT',{schedule:sched}).then(function(r){
+    b.disabled=false;
+    if(r.status===401)return start();
+    if(r.status!==200){$('sched-error').textContent=(r.errors||[r.error||'Could not save.']).join(' ');return}
+    sched=r.schedule;renderSchedule();toast('Schedule saved. The website calendar uses it now.');
+  });
+};
 
 start();
 })();`

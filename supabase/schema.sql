@@ -57,12 +57,26 @@ revoke execute on function hit_rate(text, int) from public, anon, authenticated;
 grant execute on function hit_rate(text, int) to service_role;
 
 -- ---------------------------------------------------------------------------
--- Appointment time windows (src/content/schedule.js): morning, midday, afternoon.
+-- Appointment time windows. The owner sets the windows in the admin Settings
+-- page (saved in site_settings below). A window is stored by its times, e.g.
+-- '0700-1000' for 7-10 AM, so a booking keeps its real time even if the owner
+-- later changes the windows.
 -- A request holds its window while it is new, contacted or booked. Closed or
 -- spam frees it. The unique index allows one held request per date and window,
 -- so two customers can never take the same window, even at the same moment.
-alter table requests add column if not exists preferred_window text
-  check (preferred_window in ('morning', 'midday', 'afternoon'));
+alter table requests add column if not exists preferred_window text;
+-- Earlier versions stored the names morning / midday / afternoon.
+alter table requests drop constraint if exists requests_preferred_window_check;
+update requests
+   set preferred_window = case preferred_window
+         when 'morning' then '0700-1000'
+         when 'midday' then '1000-1300'
+         when 'afternoon' then '1300-1700'
+       end
+ where preferred_window in ('morning', 'midday', 'afternoon');
+alter table requests drop constraint if exists requests_preferred_window_format;
+alter table requests add constraint requests_preferred_window_format
+  check (preferred_window ~ '^([01][0-9]|2[0-3])[0-5][0-9]-([01][0-9]|2[0-4])[0-5][0-9]$');
 create unique index if not exists requests_window_held_idx
   on requests (preferred_date, preferred_window)
   where preferred_window is not null and status in ('new', 'contacted', 'booked');
@@ -134,3 +148,17 @@ alter table admin_sessions enable row level security;
 grant select, insert, update, delete
   on admin_users, admin_invites, admin_otps, admin_sessions to service_role;
 revoke all on admin_users, admin_invites, admin_otps, admin_sessions from anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Site settings edited in the admin page. Key 'schedule' holds the booking
+-- schedule: time windows, working days, days ahead, notice and closed dates
+-- (checked by checkSchedule in src/content/schedule.js before saving).
+create table if not exists site_settings (
+  key         text primary key,
+  value       jsonb not null,
+  updated_at  timestamptz not null default now(),
+  updated_by  uuid references admin_users (id) on delete set null
+);
+alter table site_settings enable row level security;
+grant select, insert, update, delete on site_settings to service_role;
+revoke all on site_settings from anon, authenticated;

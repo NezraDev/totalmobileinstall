@@ -11,13 +11,22 @@ import { adminPage } from './adminPage.mjs';
 import { findService } from '../src/content/services.js';
 import { requestTypes } from '../src/integrations/contactValidation.js';
 import { business } from '../src/content/business.js';
-import { isRealDate, windowIds, windowText } from '../src/content/schedule.js';
+import {
+  DEFAULT_SCHEDULE,
+  checkSchedule,
+  findWindow,
+  isRealDate,
+  windowText,
+  windowTime,
+} from '../src/content/schedule.js';
+import { loadSchedule, saveSchedule } from './schedule.mjs';
 
 export const PERMISSIONS = [
   'requests.view',
   'requests.edit',
   'requests.delete',
   'team.manage',
+  'schedule.manage',
 ];
 export const ROLE_PRESETS = {
   viewer: ['requests.view'],
@@ -291,11 +300,15 @@ export function createAdminHandler({
     permissions: permissionsOf(user),
   });
 
-  const shapeRequest = (row) => ({
+  // schedule: the owner's booking settings, for window names. A window the owner
+  // has since removed still shows its times.
+  const shapeRequest = (row, schedule = DEFAULT_SCHEDULE) => ({
     ...row,
     service_name: findService(row.service_id)?.name || row.service_id,
     request_type_label: requestTypes[row.request_type] || row.request_type,
-    window_label: windowText(row.preferred_window) || null,
+    window_label: windowText(row.preferred_window, schedule) || null,
+    window_name: findWindow(row.preferred_window, schedule)?.label || (row.preferred_window ? 'Earlier window' : null),
+    window_time: windowTime(row.preferred_window) || null,
   });
 
   // ---- routes ----
@@ -430,11 +443,12 @@ export function createAdminHandler({
       );
       const urgent = await db.count('requests', { status: 'eq.new', request_type: 'eq.urgent' });
       const { rows } = await db.listRequests({ status: 'new', limit: 6, offset: 0 });
+      const schedule = await loadSchedule(db);
       return json(200, {
         counts,
         total: Object.values(counts).reduce((a, b) => a + b, 0),
         urgent,
-        latestNew: rows.map(shapeRequest),
+        latestNew: rows.map((row) => shapeRequest(row, schedule)),
       });
     }
 
@@ -467,14 +481,27 @@ export function createAdminHandler({
       const to = url.searchParams.get('to') || '';
       if (!isRealDate(from) || !isRealDate(to) || from > to || Date.parse(to) - Date.parse(from) > 45 * 86400000)
         throw new HttpError(400, 'Give from and to dates, at most 45 days apart.');
-      const rows = await db.listAppointments({ from, to });
-      // By day, then morning, midday, afternoon (the database sorts window names alphabetically).
+      const [rows, schedule] = await Promise.all([db.listAppointments({ from, to }), loadSchedule(db)]);
+      // Window ids are "HHMM-HHMM", so sorting them as text puts them in time order.
       rows.sort((a, b) =>
         a.preferred_date === b.preferred_date
-          ? windowIds.indexOf(a.preferred_window) - windowIds.indexOf(b.preferred_window)
+          ? (a.preferred_window < b.preferred_window ? -1 : 1)
           : a.preferred_date < b.preferred_date ? -1 : 1,
       );
-      return json(200, { rows: rows.map(shapeRequest) });
+      return json(200, { rows: rows.map((row) => shapeRequest(row, schedule)), schedule });
+    }
+
+    // The owner's booking schedule: time windows, working days, notice and closed dates.
+    // Everyone signed in can see it; changing it needs schedule.manage.
+    if (path === '/api/admin/schedule' && method === 'GET')
+      return json(200, { schedule: await loadSchedule(db), defaults: DEFAULT_SCHEDULE });
+    if (path === '/api/admin/schedule' && method === 'PUT') {
+      need('schedule.manage');
+      const body = await readBody(request);
+      const { errors, schedule } = checkSchedule(body.schedule);
+      if (errors.length) return json(400, { error: errors[0], errors });
+      await saveSchedule(db, schedule, actor.id);
+      return json(200, { schedule });
     }
 
     if (path === '/api/admin/requests' && method === 'GET') {
@@ -483,8 +510,11 @@ export function createAdminHandler({
       if (status && !REQUEST_STATUSES.includes(status)) throw new HttpError(400, 'Unknown status.');
       const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1));
       const search = url.searchParams.get('q') || '';
-      const { rows, total } = await db.listRequests({ status, search, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
-      return json(200, { rows: rows.map(shapeRequest), total, page, pageSize: PAGE_SIZE, statuses: REQUEST_STATUSES });
+      const [{ rows, total }, schedule] = await Promise.all([
+        db.listRequests({ status, search, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }),
+        loadSchedule(db),
+      ]);
+      return json(200, { rows: rows.map((row) => shapeRequest(row, schedule)), total, page, pageSize: PAGE_SIZE, statuses: REQUEST_STATUSES });
     }
 
     const requestMatch = path.match(/^\/api\/admin\/requests\/([^/]+)$/);
@@ -514,7 +544,7 @@ export function createAdminHandler({
             throw new HttpError(409, 'Another request now holds this time window. Keep it closed, or ask the customer for a new time.');
           throw error;
         }
-        return row ? json(200, { row: shapeRequest(row) }) : json(404, { error: 'Not found.' });
+        return row ? json(200, { row: shapeRequest(row, await loadSchedule(db)) }) : json(404, { error: 'Not found.' });
       }
       if (method === 'DELETE') {
         need('requests.delete');

@@ -10,7 +10,7 @@ let day = addDays(centralNow().date, 2);
 while (!dateOpen(day)) day = addDays(day, 1);
 let fullDay = addDays(day, 1);
 while (!dateOpen(fullDay)) fullDay = addDays(fullDay, 1);
-const taken = { [day]: ['morning'], [fullDay]: ['morning', 'midday', 'afternoon'] };
+const taken = { [day]: ['0700-1000'], [fullDay]: ['0700-1000', '1000-1300', '1300-1700'] };
 
 process.env.VITE_CONTACT_ENDPOINT = 'http://localhost:3999/api/contact';
 const { createServer } = await import('vite');
@@ -81,8 +81,8 @@ try {
   assert.match(await form.locator(`[data-day="${fullDay}"]`).getAttribute('aria-label'), /fully booked/);
   await showMonth(day);
   await form.locator(`[data-day="${day}"]`).click();
-  assert.equal(await form.locator('input[type=radio][value="morning"]').isDisabled(), true, 'Held window is disabled');
-  await form.locator('input[type=radio][value="midday"]').check();
+  assert.equal(await form.locator('input[type=radio][value="0700-1000"]').isDisabled(), true, 'Held window is disabled');
+  await form.locator('input[type=radio][value="1000-1300"]').check();
   assert.match(await form.innerText(), /Requested: .*midday \(10 AM–1 PM\)/i);
 
   // A refresh keeps everything, including the step, VIN result and chosen time.
@@ -92,7 +92,7 @@ try {
   assert.equal(await form.getByLabel('Plate No.').inputValue(), 'ABC123');
   await page.waitForFunction(() => document.querySelector('select[name="vehicleModel"]')?.value === 'Accord');
   assert.match(await form.innerText(), /driver-assist cameras/);
-  assert.equal(await form.locator('input[type=radio][value="midday"]').isChecked(), true);
+  assert.equal(await form.locator('input[type=radio][value="1000-1300"]').isChecked(), true);
   await form.getByRole('button', { name: 'Back' }).click();
   assert.equal(await form.getByLabel('City or neighborhood').inputValue(), 'Metairie');
   assert.equal(await form.getByLabel('Street address or ZIP code').inputValue(), '123 Veterans Blvd');
@@ -112,7 +112,7 @@ try {
   assert.match(sent[0].message, /VIN Number: 1HGCV1F34MA000000/);
   assert.match(sent[0].message, /Camera features from VIN: Lane departure warning/);
   assert.equal(sent[0].preferredDate, day);
-  assert.equal(sent[0].preferredWindow, 'midday');
+  assert.equal(sent[0].preferredWindow, '1000-1300');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('tmi-request-draft')), null, 'Draft cleared after sending');
   for (const key of ['vehicleYear', 'vehicleMake', 'vehicleModel', 'vehicleOther', 'area'])
     assert.equal(key in sent[0], false, `${key} stays in the browser`);
@@ -158,9 +158,37 @@ try {
   assert.equal(await form.locator('select[name="vehicleModel"]').count(), 0);
   assert.ok(await form.getByLabel('Make and model').isVisible());
 
+  // The owner's schedule from admin Settings: Saturdays only, one Evening window.
+  {
+    const owned = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    let saturday = addDays(centralNow().date, 2);
+    while (new Date(`${saturday}T12:00:00Z`).getUTCDay() !== 6) saturday = addDays(saturday, 1);
+    const schedule = { windows: [{ name: 'Evening', start: '17:00', end: '19:30' }], days: [6], daysAhead: 30, leadHours: 2, closedDates: [] };
+    await owned.route('**/api/availability**', (route) => route.fulfill({ json: { schedule, taken: {}, live: true } }));
+    await owned.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
+    await owned.evaluate(() => sessionStorage.clear());
+    await owned.reload({ waitUntil: 'networkidle' });
+    const f = owned.locator('form').filter({ has: owned.getByLabel('Service needed') });
+    await f.getByLabel('Service needed').selectOption('windshield-repair');
+    await f.locator('input[name="requestType"][value="appointment"]').check();
+    await f.getByLabel('City or neighborhood').selectOption('Metairie');
+    await f.getByLabel('Street address or ZIP code').fill('1 Test St');
+    await f.getByRole('button', { name: 'Next', exact: true }).click();
+    assert.match(await f.locator('.appt-legend').innerText(), /Sat, 5 PM to 7:30 PM/);
+    const monday = addDays(saturday, 2);
+    while (!(await f.locator(`[data-day="${saturday}"]`).count())) await f.getByRole('button', { name: 'Next month' }).click();
+    if (await f.locator(`[data-day="${monday}"]`).count())
+      assert.equal(await f.locator(`[data-day="${monday}"]`).getAttribute('aria-disabled'), 'true', 'Weekdays are off');
+    await f.locator(`[data-day="${saturday}"]`).click();
+    assert.equal(await f.locator('.appt-window input[type=radio]').count(), 1);
+    await f.locator('input[type=radio][value="1700-1930"]').check();
+    assert.match(await f.locator('.appt-summary').innerText(), /evening \(5–7:30 PM\)/);
+    await owned.close();
+  }
+
   assert.equal(problems.length, 0, problems.join('\n'));
 } finally {
   await browser.close();
   await vite.close();
 }
-console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, draft kept on refresh and submitted payload.');
+console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, draft kept on refresh and submitted payload.');

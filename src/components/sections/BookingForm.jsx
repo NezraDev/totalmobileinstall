@@ -15,7 +15,8 @@ import {
 } from '../../integrations/emailClient';
 import { requestTypes } from '../../integrations/contactValidation';
 import { decodeVin, fetchModels } from '../../integrations/vehicleClient';
-import { fetchTaken } from '../../integrations/scheduleClient';
+import { fetchAvailability } from '../../integrations/scheduleClient';
+import { DEFAULT_SCHEDULE, findWindow } from '../../content/schedule';
 import AppointmentPicker from '../ui/AppointmentPicker';
 import {
   OTHER_MAKE,
@@ -101,7 +102,8 @@ export default function BookingForm({
   const [models, setModels] = useState({ state: 'idle', list: [] });
   const [vinCheck, setVinCheck] = useState({ state: 'idle' });
   const lastVinRef = useRef('');
-  const [slots, setSlots] = useState({ state: 'loading', taken: {} });
+  // The owner's schedule and held windows; the defaults until they load.
+  const [slots, setSlots] = useState({ state: 'loading', taken: {}, schedule: DEFAULT_SCHEDULE });
   const [slotsVersion, setSlotsVersion] = useState(0);
   // Saving starts only after the kept draft has been put back, so it is never overwritten.
   const [draftReady, setDraftReady] = useState(false);
@@ -159,21 +161,24 @@ export default function BookingForm({
   // Which appointment windows are already held.
   useEffect(() => {
     const controller = new AbortController();
-    fetchTaken({ signal: controller.signal })
-      .then((taken) => setSlots({ state: 'ready', taken }))
+    fetchAvailability({ signal: controller.signal })
+      .then(({ taken, schedule }) => setSlots({ state: 'ready', taken, schedule }))
       .catch(() => {
-        if (!controller.signal.aborted) setSlots({ state: 'failed', taken: {} });
+        if (!controller.signal.aborted) setSlots({ state: 'failed', taken: {}, schedule: DEFAULT_SCHEDULE });
       });
     return () => controller.abort();
   }, [slotsVersion]);
-  // A kept or chosen window that someone else has since taken is cleared.
+  // A kept or chosen window that someone else has since taken, or that the
+  // owner no longer offers, is cleared.
   useEffect(() => {
     const { preferredDate: d, preferredWindow: w } = values;
-    if (d && w && (slots.taken[d] || []).includes(w)) {
+    if (!w || slots.state === 'loading') return;
+    const gone = !findWindow(w, slots.schedule);
+    if (gone || (d && (slots.taken[d] || []).includes(w))) {
       setValues((v) => ({ ...v, preferredWindow: '' }));
-      setErrors((e) => ({ ...e, preferredWindow: c.slotTaken }));
+      setErrors((e) => ({ ...e, preferredWindow: gone ? c.slotChanged : c.slotTaken }));
     }
-  }, [slots.taken]);
+  }, [slots]);
   function chooseSlot({ date, window: w }) {
     setValues((v) => ({ ...v, preferredDate: date, preferredWindow: w }));
     setErrors((current) => {
@@ -326,7 +331,7 @@ export default function BookingForm({
     };
   };
   function validate(payload) {
-    const nextErrors = validateContactRequest(payload);
+    const nextErrors = validateContactRequest(payload, Date.now(), slots.schedule);
     if (!vehicleComplete)
       nextErrors.vehicle = makeIsOther
         ? 'Choose the year and type your make and model.'
@@ -849,6 +854,7 @@ export default function BookingForm({
                   date={values.preferredDate}
                   window={values.preferredWindow}
                   taken={slots.taken}
+                  schedule={slots.schedule}
                   status={slots.state}
                   required={needsSlot}
                   invalid={Boolean(errors.preferredWindow || errors.preferredDate)}

@@ -16,7 +16,7 @@ import { config as vehiclesConfig } from '../netlify/functions/vehicles.mjs';
 import { createAvailabilityHandler } from '../server/availability.mjs';
 import { config as availabilityConfig } from '../netlify/functions/availability.mjs';
 import { validateContactRequest } from '../src/integrations/contactValidation.js';
-import { addDays, centralNow, dateOpen, isWeekday, windowOpen } from '../src/content/schedule.js';
+import { addDays, centralNow, dateOpen, isOpenDay, windowOpen } from '../src/content/schedule.js';
 
 const origin = 'https://website.test';
 const valid = {
@@ -217,7 +217,7 @@ const contactRequest = (body = valid) =>
   const boss = bossLogin.cookie;
   const bossMe = await (await call('/api/admin/me', { cookie: boss })).json();
   assert.equal(bossMe.role, 'superadmin');
-  assert.deepEqual(bossMe.permissions, ['requests.view', 'requests.edit', 'requests.delete', 'team.manage']);
+  assert.deepEqual(bossMe.permissions, ['requests.view', 'requests.edit', 'requests.delete', 'team.manage', 'schedule.manage']);
   const bossId = db.tables.admin_users[0].id;
   assert.equal(db.tables.admin_sessions[0].token_hash.length, 64, 'Only a hash of the session token is stored');
 
@@ -444,8 +444,8 @@ const contactRequest = (body = valid) =>
   let day = addDays(centralNow().date, 3);
   while (!dateOpen(day)) day = addDays(day, 1);
   let saturday = day;
-  while (isWeekday(saturday)) saturday = addDays(saturday, 1);
-  const appt = { ...valid, requestType: 'appointment', preferredDate: day, preferredWindow: 'morning' };
+  while (isOpenDay(saturday)) saturday = addDays(saturday, 1);
+  const appt = { ...valid, requestType: 'appointment', preferredDate: day, preferredWindow: '0700-1000' };
 
   // Shared rules (browser and server).
   assert.deepEqual(validateContactRequest(appt), {});
@@ -453,13 +453,13 @@ const contactRequest = (body = valid) =>
   assert.ok(validateContactRequest({ ...appt, preferredWindow: 'night' }).preferredWindow, 'Only listed windows');
   assert.ok(validateContactRequest({ ...appt, preferredDate: saturday }).preferredWindow, 'Weekdays only');
   assert.ok(validateContactRequest({ ...appt, preferredDate: addDays(centralNow().date, 90) }).preferredWindow, 'At most 60 days ahead');
-  assert.ok(validateContactRequest({ ...valid, preferredWindow: 'morning' }).preferredWindow, 'A window needs a day');
+  assert.ok(validateContactRequest({ ...valid, preferredWindow: '0700-1000' }).preferredWindow, 'A window needs a day');
   assert.deepEqual(validateContactRequest({ ...valid, preferredDate: day }), {}, 'A quotation may give a day only');
   // Same-day windows need two hours' notice (9 AM Central on a weekday: midday is too soon, afternoon is fine).
   const nineAm = Date.parse(`${day}T15:00:00Z`);
-  assert.equal(windowOpen(day, 'morning', nineAm), false);
-  assert.equal(windowOpen(day, 'midday', nineAm), false);
-  assert.equal(windowOpen(day, 'afternoon', nineAm), true);
+  assert.equal(windowOpen(day, '0700-1000', nineAm), false);
+  assert.equal(windowOpen(day, '1000-1300', nineAm), false);
+  assert.equal(windowOpen(day, '1300-1700', nineAm), true);
 
   const db = fakeDb();
   const sent = [];
@@ -474,13 +474,13 @@ const contactRequest = (body = valid) =>
   });
   const first = await handle(contactRequest(appt));
   assert.equal(first.status, 202);
-  assert.equal(db.rows[0].preferred_window, 'morning');
+  assert.equal(db.rows[0].preferred_window, '0700-1000');
   assert.match(sent[0].text, /Morning \(7–10 AM\)/, 'The team email names the window');
   const second = await handle(contactRequest({ ...appt, email: 'other@example.test', fullName: 'Other Person' }));
   assert.equal(second.status, 409, 'A held window is refused');
   assert.ok((await second.json()).fieldErrors.preferredWindow);
   assert.equal(sent.length, 1, 'No email for a refused booking');
-  assert.equal((await handle(contactRequest({ ...appt, email: 'third@example.test', preferredWindow: 'midday' }))).status, 202, 'Other windows stay open');
+  assert.equal((await handle(contactRequest({ ...appt, email: 'third@example.test', preferredWindow: '1000-1300' }))).status, 202, 'Other windows stay open');
 
   // Availability: dates and window names only.
   assert.deepEqual(availabilityConfig.path, ['/api/availability']);
@@ -488,12 +488,14 @@ const contactRequest = (body = valid) =>
   const free = await availability(new Request(`https://backend.test/api/availability?from=${day}&to=${day}`), '1.2.3.4');
   const freeBody = await free.json();
   assert.deepEqual(Object.keys(freeBody.taken), [day]);
-  assert.deepEqual([...freeBody.taken[day]].sort(), ['midday', 'morning']);
+  assert.deepEqual([...freeBody.taken[day]].sort(), ['0700-1000', '1000-1300']);
   assert.doesNotMatch(JSON.stringify(freeBody), /Test Customer|example\.test|70119/, 'No personal details');
   assert.equal((await availability(new Request('https://backend.test/api/availability?from=bad'), '1.2.3.4')).status, 400);
   assert.equal((await availability(new Request('https://backend.test/api/availability', { method: 'POST' }), '1.2.3.4')).status, 405);
   const noDb = createAvailabilityHandler({ env: {}, db: null });
-  assert.deepEqual(await (await noDb(new Request('https://backend.test/api/availability'), '1.2.3.4')).json(), { taken: {}, live: false });
+  const noDbBody = await (await noDb(new Request('https://backend.test/api/availability'), '1.2.3.4')).json();
+  assert.deepEqual({ taken: noDbBody.taken, live: noDbBody.live }, { taken: {}, live: false });
+  assert.equal(noDbBody.schedule.windows.length, 3, 'Default schedule without a database');
 
   // Closing a request frees its window.
   await db.updateRequest(db.rows[0].id, { status: 'closed' });
@@ -508,7 +510,7 @@ const contactRequest = (body = valid) =>
   const calCookie = signIn.headers.get('set-cookie').split(';')[0];
   const apptRes = await calCall(`/api/admin/appointments?from=${day}&to=${day}`, { headers: { cookie: calCookie } });
   const apptRows = (await apptRes.json()).rows;
-  assert.deepEqual(apptRows.map((row) => row.preferred_window), ['morning', 'midday'], 'Held windows, in order');
+  assert.deepEqual(apptRows.map((row) => row.preferred_window), ['0700-1000', '1000-1300'], 'Held windows, in order');
   assert.equal(apptRows[0].window_label, 'Morning (7–10 AM)');
   assert.equal((await calCall(`/api/admin/appointments?from=${day}&to=${addDays(day, 60)}`, { headers: { cookie: calCookie } })).status, 400, 'At most 45 days');
   assert.equal((await calCall(`/api/admin/appointments?from=${day}&to=${day}`)).status, 401);
@@ -517,4 +519,87 @@ const contactRequest = (body = valid) =>
   assert.match((await reopen.json()).error, /holds this time window/);
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups and appointment windows.');
+// 10. The owner's booking schedule (admin Settings) drives the form, the checks and the calendar.
+{
+  const db = fakeDb();
+  const env = { SUPERADMIN_EMAIL: 'owner@example.test', ADMIN_PASSWORD: 'owner password 123', ALLOWED_ORIGINS: origin, RESEND_API_KEY: 'k', ACTION_TOKEN_SECRET: 'a' };
+  const admin = createAdminHandler({ env, db, sendMail: async () => {} });
+  const call = (path, init = {}) =>
+    admin(new Request(`https://own.test${path}`, { ...init, headers: { Origin: 'https://own.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), '10.9.9.9');
+  const login = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: env.SUPERADMIN_EMAIL, password: env.ADMIN_PASSWORD }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const authed = { cookie };
+
+  // Defaults until the owner saves.
+  const first = await (await call('/api/admin/schedule', { headers: authed })).json();
+  assert.deepEqual(first.schedule.windows.map((w) => w.name), ['Morning', 'Midday', 'Afternoon']);
+  assert.equal((await call('/api/admin/schedule')).status, 401);
+
+  // Bad settings are refused with owner-friendly reasons.
+  const bad = await call('/api/admin/schedule', {
+    method: 'PUT',
+    headers: authed,
+    body: JSON.stringify({ schedule: { windows: [{ name: 'Early', start: '08:00', end: '11:00' }, { name: 'Late', start: '10:00', end: '12:00' }], days: [], daysAhead: 500, leadHours: 1, closedDates: [] } }),
+  });
+  assert.equal(bad.status, 400);
+  const badBody = await bad.json();
+  assert.ok(badBody.errors.some((e) => /overlap/.test(e)));
+  assert.ok(badBody.errors.some((e) => /working day/.test(e)));
+  assert.ok(badBody.errors.some((e) => /180 days/.test(e)));
+
+  // Saturday-only test schedule with two windows and one closed Saturday.
+  let saturday = addDays(centralNow().date, 2);
+  while (new Date(`${saturday}T12:00:00Z`).getUTCDay() !== 6) saturday = addDays(saturday, 1);
+  const closed = addDays(saturday, 7);
+  const owner = {
+    windows: [{ name: 'Late', start: '12:30', end: '15:00' }, { name: 'Early', start: '08:00', end: '10:30' }],
+    days: [6],
+    daysAhead: 30,
+    leadHours: 4,
+    closedDates: [closed],
+  };
+  const saved = await call('/api/admin/schedule', { method: 'PUT', headers: authed, body: JSON.stringify({ schedule: owner }) });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await saved.json()).schedule.windows.map((w) => w.name), ['Early', 'Late'], 'Windows are kept in time order');
+  assert.equal(db.tables.site_settings.length, 1);
+
+  // A viewer can see it but not change it.
+  const { ROLE_PRESETS } = await import('../server/admin.mjs');
+  assert.ok(!ROLE_PRESETS.viewer.includes('schedule.manage') && ROLE_PRESETS.manager.includes('schedule.manage'));
+
+  // The website gets the new schedule with availability.
+  const availability = createAvailabilityHandler({ env, db });
+  const avail = await (await availability(new Request('https://own.test/api/availability'), '1.1.1.1')).json();
+  assert.deepEqual(avail.schedule.days, [6]);
+  assert.deepEqual(avail.schedule.windows.map((w) => `${w.start}-${w.end}`), ['08:00-10:30', '12:30-15:00']);
+
+  // The request form's server checks follow it.
+  const sent = [];
+  const contact = createContactHandler({
+    env,
+    db,
+    send: async (_url, options) => {
+      sent.push(JSON.parse(options.body));
+      return Response.json({ id: 'resend-id' });
+    },
+    sendCopy: null,
+  });
+  const appt = { ...valid, requestType: 'appointment', preferredDate: saturday, preferredWindow: '0800-1030' };
+  assert.equal((await contact(contactRequest({ ...appt, preferredWindow: '0700-1000' }))).status, 422, 'Old windows are refused');
+  let weekday = addDays(saturday, 2);
+  assert.equal((await contact(contactRequest({ ...appt, preferredDate: weekday }))).status, 422, 'Days the owner turned off are refused');
+  assert.equal((await contact(contactRequest({ ...appt, preferredDate: closed }))).status, 422, 'Closed dates are refused');
+  const ok = await contact(contactRequest(appt));
+  assert.equal(ok.status, 202);
+  assert.match(sent[0].text, /Early \(8–10:30 AM\)/, 'The email uses the owner\'s window name');
+
+  // The admin calendar names it; once removed it still shows its times.
+  const cal = async () => (await (await call(`/api/admin/appointments?from=${saturday}&to=${saturday}`, { headers: authed })).json()).rows[0];
+  assert.equal((await cal()).window_name, 'Early');
+  await call('/api/admin/schedule', { method: 'PUT', headers: authed, body: JSON.stringify({ schedule: { ...owner, windows: [owner.windows[0]] } }) });
+  const later = await cal();
+  assert.equal(later.window_name, 'Earlier window');
+  assert.equal(later.window_time, '8–10:30 AM');
+}
+
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows and the booking schedule settings.');

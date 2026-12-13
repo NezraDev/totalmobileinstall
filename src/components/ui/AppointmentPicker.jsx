@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
+  DEFAULT_SCHEDULE,
   addDays,
-  appointmentWindows,
   centralNow,
   dateOpen,
+  hoursText,
   lastBookableDate,
   parseDay,
+  scheduleWindows,
   windowOpen,
 } from '../../content/schedule';
 
-// Hand-built date and time-window picker (no library). Weekdays only, from
-// today to 60 days ahead; windows another request holds show as Taken.
+// Hand-built date and time-window picker (no library). The owner's schedule
+// (admin Settings) decides the windows, working days, closed dates and how far
+// ahead people can book; windows another request holds show as Taken.
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const monthKey = (date) => date.slice(0, 7);
@@ -40,6 +43,7 @@ export default function AppointmentPicker({
   date,
   window: windowId,
   taken = {},
+  schedule = DEFAULT_SCHEDULE,
   status = 'ready',
   required = false,
   invalid = false,
@@ -50,7 +54,9 @@ export default function AppointmentPicker({
   const [now, setNow] = useState(null);
   useEffect(() => setNow(Date.now()), []);
   const today = now ? centralNow(now).date : null;
-  const last = now ? lastBookableDate(now) : null;
+  const last = now ? lastBookableDate(now, schedule) : null;
+  const windows = scheduleWindows(schedule);
+  const ready = Boolean(now) && status !== 'loading';
   const [month, setMonth] = useState(null);
   const [focused, setFocused] = useState(null);
   const gridRef = useRef(null);
@@ -62,8 +68,8 @@ export default function AppointmentPicker({
   }, [today, date]);
 
   const freeWindows = (d) =>
-    appointmentWindows.filter((w) => windowOpen(d, w.id, now) && !(taken[d] || []).includes(w.id));
-  const selectable = (d) => Boolean(now) && dateOpen(d, now) && freeWindows(d).length > 0;
+    windows.filter((w) => windowOpen(d, w.id, now, schedule) && !(taken[d] || []).includes(w.id));
+  const selectable = (d) => ready && dateOpen(d, now, schedule) && freeWindows(d).length > 0;
 
   // Keep keyboard focus on a sensible day in the visible month.
   const days = month ? monthDays(month) : [];
@@ -107,13 +113,14 @@ export default function AppointmentPicker({
   const canPrev = month && today && month > monthKey(today);
   const canNext = month && last && month < monthKey(last);
   const selected = date;
+  const chosen = windows.find((w) => w.id === windowId);
   const monthLabel = month
     ? new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(parseDay(`${month}-01`))
     : '';
 
   return (
     <div className="appt" id={id} aria-describedby={describedBy}>
-      <div className="appt-calendar" aria-busy={!now || status === 'loading'}>
+      <div className="appt-calendar" aria-busy={!ready}>
         <div className="appt-head">
           <button
             type="button"
@@ -153,7 +160,7 @@ export default function AppointmentPicker({
                 {days.slice(row * 7, row * 7 + 7).map((d) => {
                   const outside = monthKey(d) !== month;
                   const open = selectable(d);
-                  const full = now && dateOpen(d, now) && !open;
+                  const full = ready && dateOpen(d, now, schedule) && !open;
                   const left = open ? freeWindows(d).length : 0;
                   return (
                     <td key={d} role="gridcell" aria-selected={d === selected}>
@@ -185,7 +192,7 @@ export default function AppointmentPicker({
           <span>
             <span className="appt-dot" aria-hidden="true" /> Open
           </span>
-          <span>Weekdays, 7 AM to 5 PM</span>
+          <span>{hoursText(schedule)}</span>
         </p>
       </div>
 
@@ -198,9 +205,9 @@ export default function AppointmentPicker({
           <p className="appt-note">We couldn’t check which times are taken. Pick any window and we’ll confirm it with you.</p>
         )}
         <div className="appt-window-list">
-          {appointmentWindows.map((w) => {
+          {windows.map((w) => {
             const isTaken = date && (taken[date] || []).includes(w.id);
-            const isOpen = date && now && windowOpen(date, w.id, now) && !isTaken;
+            const isOpen = date && ready && windowOpen(date, w.id, now, schedule) && !isTaken;
             return (
               <label key={w.id} className={`appt-window${windowId === w.id ? ' is-selected' : ''}${isOpen ? '' : ' is-off'}`}>
                 <input
@@ -220,9 +227,9 @@ export default function AppointmentPicker({
             );
           })}
         </div>
-        {date && windowId && (
+        {date && chosen && (
           <p className="appt-summary">
-            Requested: <strong>{longDate(date)}, {appointmentWindows.find((w) => w.id === windowId)?.label.toLowerCase()} ({appointmentWindows.find((w) => w.id === windowId)?.time})</strong>.
+            Requested: <strong>{longDate(date)}, {chosen ? `${chosen.label.toLowerCase()} (${chosen.time})` : ''}</strong>.
             {!required && (
               <button type="button" className="appt-clear" onClick={() => onChange({ date: '', window: '' })}>
                 Clear

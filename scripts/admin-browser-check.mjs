@@ -30,7 +30,7 @@ await db.insertRequest({
   vehicle: '2019 Toyota Camry',
   location: '70119',
   preferredDate: apptDay,
-  preferredWindow: 'midday',
+  preferredWindow: '1000-1300',
 });
 const mails = [];
 const handle = createAdminHandler({
@@ -94,6 +94,33 @@ try {
   assert.match(await boss.textContent('#agenda'), /Requested/);
   await boss.click('#agenda >> text=Casey Appointment');
   await boss.waitForSelector('#list >> text=Midday (10 AM–1 PM)');
+
+  // Booking schedule in Settings: rename a window, add Saturday, close a date, save.
+  await boss.click('#nav-calendar');
+  await boss.click('#cal-schedule');
+  await boss.waitForSelector('#sched-windows input[type=text]');
+  assert.equal(await boss.locator('#sched-windows input[type=text]').count(), 3);
+  assert.match(await boss.textContent('#sched-preview'), /Mon–Fri, 7 AM to 5 PM · 3 windows/);
+  await boss.locator('#sched-windows input[type=text]').first().fill('Early bird');
+  await boss.click('#sched-days label[title="Saturday"]');
+  await boss.fill('#sched-closed-date', '2027-01-01');
+  await boss.click('#sched-closed-add');
+  assert.match(await boss.textContent('#sched-closed-list'), /Jan 1, 2027/);
+  // Overlapping windows are refused with a plain reason.
+  await boss.click('#sched-add');
+  await boss.locator('#sched-windows input[type=text]').last().fill('Overlap');
+  await boss.locator('#sched-windows select').nth(6).selectOption('16:00');
+  await boss.locator('#sched-windows select').nth(7).selectOption('18:00');
+  await boss.click('#sched-save');
+  await boss.waitForSelector('#sched-error:has-text("overlap")');
+  await boss.locator('#sched-windows button[aria-label^="Remove Overlap"]').click();
+  await boss.click('#sched-save');
+  await boss.waitForSelector('#toasts >> text=Schedule saved');
+  const savedSchedule = db.tables.site_settings[0].value;
+  assert.equal(savedSchedule.windows[0].name, 'Early bird');
+  assert.deepEqual(savedSchedule.days, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(savedSchedule.closedDates, ['2027-01-01']);
+  assert.match(await boss.textContent('#sched-preview'), /Mon–Sat/);
   await boss.click('#nav-overview');
 
   await boss.click('#tab-team');
@@ -139,7 +166,7 @@ try {
   await boss.click('#logout');
   await boss.click('#confirm-ok');
   await boss.waitForSelector('#v-login', { state: 'visible' });
-  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation and sign-out.');
+  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, calendar, booking schedule settings and sign-out.');
 } finally {
   await browser.close();
   server.close();

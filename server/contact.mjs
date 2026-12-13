@@ -19,6 +19,7 @@ import {
   requestActions,
 } from './requestActions.mjs';
 import { createDb, createLimiter } from './db.mjs';
+import { loadSchedule } from './schedule.mjs';
 
 export const RESEND_FROM =
   'Total Mobile Install <amartin@totalmobileinstall.com>';
@@ -111,6 +112,7 @@ export function createContactHandler({
         },
         service,
         receivedAt: now(),
+        schedule: await loadSchedule(db),
       });
       const response = await send('https://api.resend.com/emails', {
         method: 'POST',
@@ -215,7 +217,9 @@ export function createContactHandler({
       return reply(400, { accepted: false });
     if (payload.website) return reply(422, { accepted: false });
     const values = normalizedPayload(payload);
-    const fieldErrors = validateContactRequest(values, now());
+    // The owner's current booking schedule (admin Settings), or the defaults.
+    const schedule = await loadSchedule(db);
+    const fieldErrors = validateContactRequest(values, now(), schedule);
     if (values.preferredDate) {
       const today = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'America/Chicago',
@@ -265,7 +269,7 @@ export function createContactHandler({
     }
     const savedReply = () =>
       reply(202, { accepted: true, requestId: savedId, copySent: false });
-    const email = buildRequestEmail({ values, service, receivedAt: now() });
+    const email = buildRequestEmail({ values, service, receivedAt: now(), schedule });
     // Stable for identical submissions within a 15-minute window; provider deduplicates retries.
     const idempotencyKey = createHash('sha256')
       .update(JSON.stringify(values) + Math.floor(now() / 900000))
@@ -320,6 +324,7 @@ export function createContactHandler({
                 ...buildCustomerCopyEmail({
                   values,
                   service,
+                  schedule,
                   actionLinks: Object.fromEntries(
                     Object.keys(requestActions).map((action) => [
                       action,

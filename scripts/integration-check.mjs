@@ -74,7 +74,7 @@ const valid = {
   email: 'customer@example.test',
   serviceId: 'windshield-replacement',
   requestType: 'appointment',
-  preferredWindow: 'midday',
+  preferredWindow: '1000-1300',
   vehicle: '2020 Test Vehicle',
   location: '70126',
   preferredDate: openDay,

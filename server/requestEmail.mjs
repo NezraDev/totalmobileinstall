@@ -53,9 +53,9 @@ function formatDate(value) {
 }
 
 /** "Tuesday, December 15, 2026, Morning (7–10 AM)" when a window was chosen. */
-function formatPreferred(values) {
+function formatPreferred(values, schedule) {
   const date = formatDate(values.preferredDate);
-  const window = values.preferredDate && windowText(values.preferredWindow);
+  const window = values.preferredDate && windowText(values.preferredWindow, schedule);
   return window ? `${date}, ${window}` : date;
 }
 
@@ -87,8 +87,8 @@ ${rows.map((row, index) => detailRow(row, index === rows.length - 1)).join('\n')
 </table>
 </td></tr>`;
 
-export function buildRequestEmail({ values, service, receivedAt }) {
-  const preferredDate = formatPreferred(values);
+export function buildRequestEmail({ values, service, receivedAt, schedule }) {
+  const preferredDate = formatPreferred(values, schedule);
   const message = values.message || 'None provided';
   const phoneHref = `tel:${values.phone.replace(/[^\d+]/g, '')}`;
   const emailHref = `mailto:${encodeURIComponent(values.email).replace(/%40/g, '@')}`;
@@ -186,9 +186,9 @@ ${escapeHtml(business.address)}<br>
 }
 
 // Free-text messages stay out so the form cannot relay custom messages to other people's inboxes.
-export function buildCustomerCopyEmail({ values, service, actionLinks }) {
+export function buildCustomerCopyEmail({ values, service, actionLinks, schedule }) {
   const firstName = values.fullName.split(/\s+/)[0];
-  const preferredDate = formatPreferred(values);
+  const preferredDate = formatPreferred(values, schedule);
   const requestType = requestTypes[values.requestType];
   const urgentLink = actionLinks.urgent;
   const quotationLink = actionLinks.quotation;

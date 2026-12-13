@@ -1,5 +1,5 @@
 import { currentServiceId, services } from '../content/services.js';
-import { isRealDate, windowIds, windowOpen } from '../content/schedule.js';
+import { DEFAULT_SCHEDULE, findWindow, isRealDate, windowOpen } from '../content/schedule.js';
 
 export const requestTypes = {
   urgent: 'Request a Service: Urgent / Rush',
@@ -31,7 +31,7 @@ export function normalizedPayload(payload = {}) {
 }
 
 /** Returns a field-name -> readable error object. Endpoint validation remains required. */
-export function validateContactRequest(payload, now = Date.now()) {
+export function validateContactRequest(payload, now = Date.now(), schedule = DEFAULT_SCHEDULE) {
   const values = normalizedPayload(payload);
   const errors = {};
   const selectedService = services.find(
@@ -56,7 +56,7 @@ export function validateContactRequest(payload, now = Date.now()) {
   if (values.preferredDate && !isRealDate(values.preferredDate))
     errors.preferredDate = 'Choose a valid preferred date.';
   // Appointments need a day and a time window; a window always needs its day.
-  if (values.preferredWindow && !windowIds.includes(values.preferredWindow))
+  if (values.preferredWindow && !findWindow(values.preferredWindow, schedule))
     errors.preferredWindow = 'Choose a listed time window.';
   else if (values.requestType === 'appointment' && (!values.preferredDate || !values.preferredWindow))
     errors.preferredWindow = 'Choose a day and time window for your appointment.';
@@ -65,7 +65,7 @@ export function validateContactRequest(payload, now = Date.now()) {
   else if (
     values.preferredWindow &&
     !errors.preferredDate &&
-    !windowOpen(values.preferredDate, values.preferredWindow, now)
+    !windowOpen(values.preferredDate, values.preferredWindow, now, schedule)
   )
     errors.preferredWindow = 'That time is no longer available. Choose another.';
   for (const [key, maximum] of Object.entries(limits)) {

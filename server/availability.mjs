@@ -1,9 +1,11 @@
 // Which appointment windows are already held, for the request form's calendar.
-//   GET /api/availability?from=2026-12-14&to=2027-01-31 -> { taken: { "2026-12-15": ["morning"] } }
-// Returns dates and window names only: never names, contacts or request details.
+//   GET /api/availability?from=2026-12-14&to=2027-01-31
+//     -> { schedule: {...}, taken: { "2026-12-15": ["0700-1000"] } }
+// The schedule is the owner's booking settings (admin Settings page).
+// Returns dates and window ids only: never names, contacts or request details.
 import { createDb } from './db.mjs';
+import { loadSchedule } from './schedule.mjs';
 import {
-  BOOKING_DAYS_AHEAD,
   addDays,
   centralNow,
   isRealDate,
@@ -47,8 +49,9 @@ export function createAvailabilityHandler({ env = process.env, db = createDb(env
     if (request.method !== 'GET') return reply(405, { error: 'Method not allowed.' });
     if (limited(ip)) return reply(429, { error: 'Too many requests.' });
 
+    const schedule = await loadSchedule(db);
     const today = centralNow(now()).date;
-    const last = addDays(today, BOOKING_DAYS_AHEAD);
+    const last = addDays(today, schedule.daysAhead);
     const from = url.searchParams.get('from') || today;
     const to = url.searchParams.get('to') || last;
     if (!isRealDate(from) || !isRealDate(to) || from > to)
@@ -56,12 +59,12 @@ export function createAvailabilityHandler({ env = process.env, db = createDb(env
     const start = from < today ? today : from;
     const end = to > last ? last : to;
     // Without a database nothing can be held, so every open window is free.
-    if (!db || start > end) return reply(200, { taken: {}, live: Boolean(db) });
+    if (!db || start > end) return reply(200, { schedule, taken: {}, live: Boolean(db) });
     try {
       const rows = await db.listAppointments({ from: start, to: end, columns: 'preferred_date,preferred_window' });
       const taken = {};
       for (const row of rows) (taken[row.preferred_date] ||= []).push(row.preferred_window);
-      return reply(200, { taken, live: true });
+      return reply(200, { schedule, taken, live: true });
     } catch (error) {
       console.error('[availability] Lookup failed', { errorType: error?.name || 'unknown' });
       return reply(503, { error: 'Availability is unavailable right now.' });

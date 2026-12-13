@@ -54,10 +54,11 @@ export const formCopy = {
   plateHint: 'Include the state if known, for example: ABC123 (LA).',
   locationHint: 'House number and street, or your ZIP code.',
   scheduleHint:
-    'Pick a weekday, then a time window. We hold it for you and call to confirm. Times are New Orleans time.',
+    'Pick a day, then a time window. We hold it for you and call to confirm. Times are New Orleans time.',
   urgentNote:
     'Urgent requests skip the calendar. We’ll call you as soon as possible to arrange the visit.',
   slotTaken: 'Someone just requested that time. Choose another window.',
+  slotChanged: 'Our available times have changed. Choose a time window again.',
   dateHint:
     'Requested date only. Times are confirmed by the team in Central Time.',
   required: 'Fields marked * are required.',

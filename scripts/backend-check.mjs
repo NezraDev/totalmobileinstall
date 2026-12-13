@@ -11,6 +11,8 @@ import {
 import { createActionToken, readActionToken } from '../server/requestActions.mjs';
 import { config as adminConfig } from '../netlify/functions/admin.mjs';
 import { fakeDb } from './fakeDb.mjs';
+import { createVehicleHandler } from '../server/vehicles.mjs';
+import { config as vehiclesConfig } from '../netlify/functions/vehicles.mjs';
 
 const origin = 'https://website.test';
 const valid = {
@@ -382,4 +384,55 @@ const contactRequest = (body = valid) =>
   assert.match(noMailBody.link, /\/admin#invite=/);
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search and password changes.');
+// 8. Vehicle lookups (NHTSA vPIC) with a fake upstream: no network.
+{
+  assert.deepEqual(vehiclesConfig.path, ['/api/vehicles/*']);
+  const asked = [];
+  let upstreamDown = false;
+  const fetchImpl = async (url) => {
+    asked.push(url);
+    if (upstreamDown) return new Response('down', { status: 503 });
+    if (url.includes('/DecodeVinValues/1HGCV1F34MA000000'))
+      return Response.json({ Results: [{ ModelYear: '2021', Make: 'HONDA', Model: 'Accord', BodyClass: 'Sedan/Saloon', LaneDepartureWarning: 'Standard', ForwardCollisionWarning: 'Optional' }] });
+    if (url.includes('/DecodeVinValues/')) return Response.json({ Results: [{ Make: '', Model: '', ErrorCode: '11' }] });
+    if (url.includes('/vehicletype/car')) return Response.json({ Results: [{ Model_Name: 'Civic' }, { Model_Name: 'Accord' }] });
+    if (url.includes('/vehicletype/truck')) return Response.json({ Results: [{ Model_Name: 'Ridgeline' }, { Model_Name: 'Civic' }] });
+    return Response.json({ Results: [] });
+  };
+  const vehicles = createVehicleHandler({ env: { ALLOWED_ORIGINS: 'https://site.test' }, fetchImpl });
+  const get = (path, { ip = '1.1.1.1', origin } = {}) =>
+    vehicles(new Request(`https://site.test${path}`, { headers: origin ? { Origin: origin } : {} }), ip);
+
+  const models = await get('/api/vehicles/models?make=Honda&year=2021');
+  assert.equal(models.status, 200);
+  assert.deepEqual((await models.json()).models, ['Accord', 'Civic', 'Ridgeline'], 'Merged, unique and sorted');
+  assert.match(models.headers.get('cache-control'), /public, max-age=86400/);
+  assert.equal(asked.filter((u) => u.includes('/vehicletype/')).length, 3, 'Cars, trucks and SUVs only');
+  await get('/api/vehicles/models?make=Honda&year=2021');
+  assert.equal(asked.length, 3, 'Model lists are cached');
+
+  assert.equal((await get('/api/vehicles/models?make=Hacker&year=2021')).status, 400, 'Only listed makes');
+  assert.equal((await get('/api/vehicles/models?make=Honda&year=1800')).status, 400);
+  assert.equal((await get('/api/vehicles/models?make=Honda&year=abc')).status, 400);
+
+  const vin = await get('/api/vehicles/vin/1HGCV1F34MA000000');
+  assert.deepEqual(await vin.json(), { year: 2021, make: 'Honda', model: 'Accord', bodyClass: 'Sedan/Saloon', cameraFeatures: ['Lane departure warning'] });
+  assert.match(vin.headers.get('cache-control'), /^private/, 'VIN answers are not cached publicly');
+  assert.equal((await get('/api/vehicles/vin/1HGCV1F34MA00000I')).status, 400, 'I, O and Q are not VIN letters');
+  assert.equal((await get('/api/vehicles/vin/SHORT')).status, 400);
+  assert.equal((await get('/api/vehicles/vin/2HGCV1F34MA000000')).status, 404, 'Unreadable VIN');
+  assert.equal((await vehicles(new Request('https://site.test/api/vehicles/models', { method: 'POST' }), '1.1.1.1')).status, 405);
+
+  assert.equal((await get('/api/vehicles/vin/1HGCV1F34MA000000', { origin: 'https://site.test' })).headers.get('access-control-allow-origin'), 'https://site.test');
+  assert.equal((await get('/api/vehicles/vin/1HGCV1F34MA000000', { origin: 'https://evil.test' })).headers.get('access-control-allow-origin'), null);
+
+  upstreamDown = true;
+  const down = await get('/api/vehicles/models?make=Toyota&year=2020');
+  assert.equal(down.status, 502, 'NHTSA down: the form falls back to typing');
+
+  let last;
+  for (let i = 0; i < 61; i++) last = await get('/api/vehicles/vin/1HGCV1F34MA000000', { ip: '7.7.7.7' });
+  assert.equal(last.status, 429, 'Lookups are limited per IP');
+}
+
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes and vehicle lookups.');

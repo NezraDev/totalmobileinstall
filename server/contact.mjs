@@ -351,11 +351,14 @@ export async function startContactServer(env = process.env) {
       ...env,
     },
   });
-  // Local only: also serve the admin page (in production a separate Netlify Function does this).
+  // Local only: also serve the admin page and vehicle lookups (separate Netlify Functions in production).
   const { createAdminHandler } = await import('./admin.mjs');
   const admin = createAdminHandler({ env });
+  const { createVehicleHandler } = await import('./vehicles.mjs');
+  const vehicles = createVehicleHandler({ env });
   const handle = (request, ip) => {
     const path = new URL(request.url).pathname;
+    if (path.startsWith('/api/vehicles/')) return vehicles(request, ip);
     return path === '/admin' || path.startsWith('/api/admin/')
       ? admin(request, ip)
       : contact(request, ip);

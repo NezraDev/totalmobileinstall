@@ -349,14 +349,14 @@ assert.equal(
     .innerText(),
   'Service needed *',
 );
-assert.equal(
-  await desktop.getByLabel('Vehicle year, make, and model').count(),
-  1,
-);
+assert.equal(await desktop.locator('select[name="vehicleYear"]').count(), 1);
+assert.equal(await desktop.locator('select[name="vehicleMake"]').count(), 1);
+assert.equal(await desktop.locator('select[name="area"]').count(), 1);
 assert.equal(await desktop.getByLabel('Detailing service').count(), 0);
 assert.equal(await desktop.getByLabel('Preferred service mode').count(), 0);
 assert.equal(await desktop.locator('input[name="requestType"]').count(), 3);
-assert.ok(await desktop.getByLabel('Service address or ZIP code').isVisible());
+assert.ok(await desktop.getByLabel('Street address or ZIP code').isVisible());
+assert.ok(await desktop.getByLabel('City or neighborhood').isVisible());
 await desktop.goto(`${baseUrl}/book-service?service=window-tinting&mode=shop`, {
   waitUntil: 'networkidle',
 });

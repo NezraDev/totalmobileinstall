@@ -1,0 +1,124 @@
+// Drives the stepped request form in a real browser on the Vite dev server.
+// Vehicle lookups and the contact endpoint are intercepted, so there is no
+// network traffic and no email. Checks the area dropdown, VIN auto-fill,
+// year/make/model dropdowns, the typed fallback, and the submitted payload.
+import assert from 'node:assert/strict';
+import { chromium } from '@playwright/test';
+
+process.env.VITE_CONTACT_ENDPOINT = 'http://localhost:3999/api/contact';
+const { createServer } = await import('vite');
+const vite = await createServer({ server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
+await vite.listen();
+const base = `http://127.0.0.1:${vite.httpServer.address().port}`;
+
+const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const problems = [];
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on('pageerror', (e) => problems.push(e.message));
+  let modelsFail = false;
+  const sent = [];
+  await page.route('**/api/vehicles/models**', (route) => {
+    const url = new URL(route.request().url());
+    if (modelsFail) return route.fulfill({ status: 502, json: { error: 'down' } });
+    const list = { Honda: ['Accord', 'Civic', 'CR-V'], Toyota: ['Camry', 'Tacoma'] }[url.searchParams.get('make')] || [];
+    return route.fulfill({ json: { models: list } });
+  });
+  await page.route('**/api/vehicles/vin/**', (route) =>
+    route.request().url().endsWith('1HGCV1F34MA000000')
+      ? route.fulfill({
+          json: { year: 2021, make: 'Honda', model: 'Accord', bodyClass: 'Sedan/Saloon', cameraFeatures: ['Lane departure warning'] },
+        })
+      : route.fulfill({ status: 404, json: { error: 'unknown' } }),
+  );
+  await page.route('**/api/contact', (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204 });
+    sent.push(JSON.parse(route.request().postData()));
+    return route.fulfill({ json: { accepted: true, copySent: false, id: 'x' } });
+  });
+
+  await page.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
+  const form = page.locator('form').filter({ has: page.getByLabel('Service needed') });
+
+  // Step 1: service, request type, area dropdown and street address.
+  await form.getByLabel('Service needed').selectOption('windshield-replacement');
+  await form.locator('input[name="requestType"][value="appointment"]').check();
+  const area = form.getByLabel('City or neighborhood');
+  assert.ok((await area.locator('optgroup').count()) >= 7, 'Areas are grouped by parish');
+  assert.equal(await area.locator('option', { hasText: 'Mid-City, New Orleans' }).count(), 1);
+  await form.getByRole('button', { name: 'Next' }).click();
+  assert.match(await form.innerText(), /Choose your city or neighborhood/);
+  await area.selectOption('Metairie');
+  await form.getByLabel('Street address or ZIP code').fill('123 Veterans Blvd');
+  await form.getByRole('button', { name: 'Next' }).click();
+
+  // Step 2: a VIN fills year, make and model.
+  await form.getByLabel('VIN Number').fill('1hgcv1f34ma000000');
+  assert.equal(await form.getByLabel('VIN Number').inputValue(), '1HGCV1F34MA000000', 'VIN is upper-cased');
+  await page.waitForSelector('text=Found: 2021 Honda Accord');
+  assert.match(await form.innerText(), /driver-assist cameras/);
+  assert.equal(await form.getByLabel('Year').inputValue(), '2021');
+  assert.equal(await form.locator('select[name="vehicleMake"]').inputValue(), 'Honda');
+  await page.waitForFunction(() => document.querySelector('select[name="vehicleModel"]')?.value === 'Accord');
+  await form.getByLabel('Plate No.').fill('ABC123');
+  await form.getByRole('button', { name: 'Next' }).click();
+
+  // Step 3 and 4.
+  await form.getByLabel('Full name').fill('Test Customer');
+  await form.getByLabel('Phone').fill('5045550100');
+  await form.getByLabel('Email address').fill('customer@example.test');
+  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByRole('button', { name: /Send service request/ }).click();
+  await page.waitForSelector('text=Your request was accepted.');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].vehicle, '2021 Honda Accord');
+  assert.equal(sent[0].location, '123 Veterans Blvd, Metairie');
+  assert.match(sent[0].message, /VIN Number: 1HGCV1F34MA000000/);
+  assert.match(sent[0].message, /Camera features from VIN: Lane departure warning/);
+  for (const key of ['vehicleYear', 'vehicleMake', 'vehicleModel', 'vehicleOther', 'area'])
+    assert.equal(key in sent[0], false, `${key} stays in the browser`);
+
+  // Without a VIN: dropdowns, then "not listed" and a failed list fall back to typing.
+  await page.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
+  await form.getByLabel('Service needed').selectOption('windshield-repair');
+  await form.locator('input[name="requestType"][value="quotation"]').check();
+  await form.getByLabel('City or neighborhood').selectOption('Other place within 40 miles');
+  await form.getByLabel('Street address or ZIP code').fill('70301');
+  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByLabel('VIN Number').fill('JTDBR32E720000000');
+  await form.getByLabel('Plate No.').fill('XYZ9');
+  await form.getByRole('button', { name: 'Next' }).click();
+  assert.match(await form.innerText(), /Choose your vehicle year, make, and model/);
+  await form.getByLabel('Year').selectOption('2019');
+  await form.locator('select[name="vehicleMake"]').selectOption('Toyota');
+  await page.waitForFunction(() => document.querySelectorAll('select[name="vehicleModel"] option').length > 2);
+  await form.locator('select[name="vehicleModel"]').selectOption('other');
+  await form.locator('input[name="vehicleOther"]').fill('Camry Hybrid XSE');
+  modelsFail = true;
+  await form.locator('select[name="vehicleMake"]').selectOption('Honda');
+  await page.waitForSelector('text=The model list is unavailable right now');
+  await form.locator('input[name="vehicleOther"]').fill('Accord Sport');
+  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByLabel('Full name').fill('Second Customer');
+  await form.getByLabel('Phone').fill('5045550101');
+  await form.getByLabel('Email address').fill('second@example.test');
+  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByRole('button', { name: /Send service request/ }).click();
+  await page.waitForSelector('text=Your request was accepted.');
+  assert.equal(sent[1].vehicle, '2019 Honda Accord Sport');
+  assert.equal(sent[1].location, '70301', 'Other area sends only the address');
+  assert.doesNotMatch(sent[1].message, /Camera features/);
+
+  // "Other / not listed" make.
+  await page.goto(`${base}/contact`, { waitUntil: 'networkidle' });
+  await form.getByLabel('Year').selectOption('2008');
+  await form.locator('select[name="vehicleMake"]').selectOption('other');
+  assert.equal(await form.locator('select[name="vehicleModel"]').count(), 0);
+  assert.ok(await form.getByLabel('Make and model').isVisible());
+
+  assert.equal(problems.length, 0, problems.join('\n'));
+} finally {
+  await browser.close();
+  await vite.close();
+}
+console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks and submitted payload.');

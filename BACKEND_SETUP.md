@@ -46,6 +46,7 @@ For local development, put the same values in `.env.local` (gitignored).
 - **Database down?** The form falls back to email-only, and rate limits fall back to memory.
 - **Rate limits** are stored as SHA-256 hashes only (no IPs or emails). Old hits are deleted after one day.
 - **Action links** emailed before `ACTION_TOKEN_SECRET` existed keep working for their 7 days.
+- **Vehicle lookups** (`/api/vehicles/*`, `server/vehicles.mjs`) call NHTSA vPIC: free, no key, nothing to set up. A complete VIN fills in year, make and model; picking a make and year loads its models. Customer IPs never reach NHTSA. If NHTSA is down, the form lets the customer type the vehicle instead. Limited to 60 lookups per 10 minutes per IP.
 - **Admin** sessions last 12 hours and end when the browser closes. With "Remember me" ticked they last 30 days, then the person signs in again. Sessions are stored server-side. Sign-in attempts are limited to 10 per 15 minutes per IP and per email.
 
 ## Admin accounts (invite only)
@@ -73,4 +74,4 @@ Fill `.env.local`, run `npm run start:email`, and open http://localhost:3001/adm
 
 ## Tests
 
-`npm run test:backend` (also part of `npm run check`) runs everything with fakes: no database, network or email. `npm run test:admin-browser` drives the admin page in Edge: sign-in, invite, email code, roles and deactivation.
+`npm run test:backend` (also part of `npm run check`) runs everything with fakes: no database, network or email. `npm run test:admin-browser` drives the admin page in Edge: sign-in, invite, email code, roles and deactivation. `npm run test:form-browser` drives the request form in Edge with fake vehicle and contact responses: area dropdown, VIN auto-fill, year/make/model and the typed fallbacks.

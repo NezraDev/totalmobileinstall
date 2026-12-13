@@ -18,6 +18,7 @@
     "test:chatbot": "node scripts/chatbot-check.mjs",
     "test:backend": "node scripts/backend-check.mjs",
     "test:admin-browser": "node scripts/admin-browser-check.mjs",
+    "test:form-browser": "node scripts/form-browser-check.mjs",
     "admin:hash": "node scripts/hash-admin-password.mjs"
   },
   "dependencies": {

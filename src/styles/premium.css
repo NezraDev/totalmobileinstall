@@ -229,7 +229,7 @@ h2 {
 }
 
 
-.form-field:has(input[name='location']),
+/* The street address sits beside the city dropdown, so it is not widened. */
 .form-field:has(input[name='fullName']),
 .form-field:has(input[name='preferredDate']) {
   grid-column: 1 / -1;

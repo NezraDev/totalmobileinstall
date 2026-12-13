@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowUpRight, Phone, CheckCircle2, LoaderCircle } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -14,13 +14,35 @@ import {
   submitContactRequest,
 } from '../../integrations/emailClient';
 import { requestTypes } from '../../integrations/contactValidation';
+import { decodeVin, fetchModels } from '../../integrations/vehicleClient';
+import {
+  OTHER_MAKE,
+  isVin,
+  vehicleMakes,
+  vehicleYears,
+} from '../../content/vehicles';
+
+const OTHER = 'other';
+// Cities and neighborhoods from the 57-place service area, grouped by parish.
+const areaGroups = business.serviceAreas.map((parish) => ({
+  name: parish.name,
+  options: [
+    ...parish.places,
+    ...(parish.neighborhoods || []).map((n) => `${n}, New Orleans`),
+  ],
+}));
 
 const fieldSteps = {
   serviceId: 1,
   requestType: 1,
+  area: 1,
   location: 1,
-  vehicle: 2,
   vinNumber: 2,
+  vehicleYear: 2,
+  vehicleMake: 2,
+  vehicleModel: 2,
+  vehicleOther: 2,
+  vehicle: 2,
   plateNumber: 2,
   preferredDate: 2,
   fullName: 3,
@@ -51,6 +73,11 @@ export default function BookingForm({
     serviceId: selectedInitialService?.id || '',
     requestType: '',
     vehicle: '',
+    vehicleYear: '',
+    vehicleMake: '',
+    vehicleModel: '',
+    vehicleOther: '',
+    area: '',
     vinNumber: '',
     plateNumber: '',
     location: initialLocation,
@@ -63,23 +90,126 @@ export default function BookingForm({
   const [requestError, setRequestError] = useState('');
   const [copySent, setCopySent] = useState(false);
   const [step, setStep] = useState(1);
+  const [models, setModels] = useState({ state: 'idle', list: [] });
+  const [vinCheck, setVinCheck] = useState({ state: 'idle' });
+  const lastVinRef = useRef('');
+  const years = vehicleYears();
+  const makeIsOther = values.vehicleMake === OTHER_MAKE;
+  // Type the model when the make is not listed, the list failed, or it is not in the list.
+  const typeModel =
+    makeIsOther || models.state === 'failed' || values.vehicleModel === OTHER;
+  const modelOptions = [
+    ...new Set(
+      [...models.list, values.vehicleModel].filter((m) => m && m !== OTHER),
+    ),
+  ];
+
+  // Load models for the chosen make and year.
+  useEffect(() => {
+    const { vehicleMake: make, vehicleYear: year } = values;
+    if (!make || !year || make === OTHER_MAKE) {
+      setModels({ state: 'idle', list: [] });
+      return undefined;
+    }
+    const controller = new AbortController();
+    setModels({ state: 'loading', list: [] });
+    fetchModels(make, year, controller.signal)
+      .then((list) => setModels({ state: 'ready', list }))
+      .catch(() => {
+        if (!controller.signal.aborted) setModels({ state: 'failed', list: [] });
+      });
+    return () => controller.abort();
+  }, [values.vehicleMake, values.vehicleYear]);
+
+  // Fill year, make and model from a complete VIN.
+  useEffect(() => {
+    const vin = values.vinNumber;
+    if (!isVin(vin) || vin === lastVinRef.current) {
+      if (!isVin(vin)) setVinCheck({ state: 'idle' });
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setVinCheck({ state: 'loading' });
+      decodeVin(vin, controller.signal)
+        .then((found) => {
+          lastVinRef.current = vin;
+          const listed = vehicleMakes.includes(found.make);
+          setValues((v) => ({
+            ...v,
+            vehicleYear: found.year ? String(found.year) : v.vehicleYear,
+            vehicleMake: listed ? found.make : OTHER_MAKE,
+            vehicleModel: listed ? found.model : '',
+            vehicleOther: listed ? '' : `${found.make} ${found.model}`,
+          }));
+          setErrors((current) => {
+            const next = { ...current };
+            delete next.vehicle;
+            return next;
+          });
+          setVinCheck({ state: 'found', ...found });
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return;
+          setVinCheck({
+            state: error.status === 404 ? 'unknown' : 'failed',
+          });
+        });
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [values.vinNumber]);
   const hiddenStep = (name) => stepped && fieldSteps[name] !== step;
   const focusField = (selector) =>
     setTimeout(() => formRef.current?.querySelector(selector)?.focus(), 0);
   const configured = isContactConfigured();
   function update(e) {
-    const { name, value } = e.target;
-    setValues((v) => ({ ...v, [name]: value }));
+    const { name } = e.target;
+    let { value } = e.target;
+    if (name === 'vinNumber') value = value.toUpperCase().replace(/\s+/g, '');
+    setValues((v) => ({
+      ...v,
+      [name]: value,
+      ...(name === 'vehicleMake' || name === 'vehicleYear'
+        ? { vehicleModel: '' }
+        : {}),
+    }));
     setErrors((current) => {
       const next = { ...current };
-      delete next[name];
+        delete next[name];
+      if (name.startsWith('vehicle')) delete next.vehicle;
+      if (name === 'area') delete next.location;
       return next;
     });
     if (status === 'failed') setStatus('idle');
   }
+  // One readable line each for the team, built from the dropdowns.
+  const vehicleText = [
+    values.vehicleYear,
+    makeIsOther ? '' : values.vehicleMake,
+    typeModel ? values.vehicleOther.trim() : values.vehicleModel,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const vehicleComplete = Boolean(
+    values.vehicleYear &&
+      values.vehicleMake &&
+      (typeModel ? values.vehicleOther.trim() : values.vehicleModel),
+  );
+  const areaText = values.area === OTHER ? '' : values.area;
+  const locationText = [values.location.trim(), areaText]
+    .filter(Boolean)
+    .join(', ');
+  const cameraNote =
+    vinCheck.state === 'found' && vinCheck.cameraFeatures?.length
+      ? `Camera features from VIN: ${vinCheck.cameraFeatures.join(', ')} (ADAS calibration may be needed)`
+      : '';
   const vehicleIdentifiers = [
     values.vinNumber.trim() && `VIN Number: ${values.vinNumber.trim()}`,
     values.plateNumber.trim() && `Plate No.: ${values.plateNumber.trim()}`,
+    cameraNote,
   ]
     .filter(Boolean)
     .join('\n');
@@ -87,6 +217,8 @@ export default function BookingForm({
     3000 - (vehicleIdentifiers.length + (vehicleIdentifiers ? 2 : 0));
   const buildPayload = () => {
     const { vinNumber, plateNumber, ...payload } = values;
+    payload.vehicle = vehicleComplete ? vehicleText : '';
+    payload.location = values.location.trim() ? locationText : '';
     // Include identifiers through the existing message field without changing
     // the working email client, endpoint, or sender configuration.
     return {
@@ -98,6 +230,15 @@ export default function BookingForm({
   };
   function validate(payload) {
     const nextErrors = validateContactRequest(payload);
+    if (!vehicleComplete)
+      nextErrors.vehicle = makeIsOther
+        ? 'Choose the year and type your make and model.'
+        : typeModel
+          ? 'Choose the year and make, and type your model.'
+          : 'Choose your vehicle year, make, and model.';
+    if (!values.area) nextErrors.area = 'Choose your city or neighborhood.';
+    if (!values.location.trim())
+      nextErrors.location = 'Enter the street address or ZIP code.';
     if (!values.vinNumber.trim())
       nextErrors.vinNumber = 'Enter your vehicle VIN number.';
     if (!values.plateNumber.trim())
@@ -218,7 +359,7 @@ export default function BookingForm({
             vehicle: 160,
             vinNumber: 17,
             plateNumber: 20,
-            location: 200,
+            location: 150,
           }[name]
         }
         min={
@@ -240,6 +381,58 @@ export default function BookingForm({
       )}
     </div>
   );
+  // A dropdown in the same style as the other fields. errorKey lets the year,
+  // make and model share the single "vehicle" error.
+  const selectField = (
+    name,
+    options,
+    { placeholder, hint, errorKey = name, showError = true, disabled = false, wide = false } = {},
+  ) => {
+    const invalid = Boolean(errors[errorKey]) && !values[name];
+    const describedBy =
+      [
+        hint && `${formId}-${name}-hint`,
+        errors[errorKey] && `${formId}-${errorKey}-error`,
+      ]
+        .filter(Boolean)
+        .join(' ') || undefined;
+    return (
+      <div
+        className={`form-field ${wide ? 'field-wide' : ''}`}
+        hidden={hiddenStep(name)}
+      >
+        <label htmlFor={`${formId}-${name}`}>
+          {c.labels[name]}
+          <span aria-hidden="true"> *</span>
+        </label>
+        <select
+          id={`${formId}-${name}`}
+          name={name}
+          value={values[name]}
+          onChange={update}
+          required
+          disabled={disabled}
+          aria-invalid={invalid}
+          aria-describedby={describedBy}
+        >
+          <option value="">{placeholder}</option>
+          {options}
+        </select>
+        {hint && <small id={`${formId}-${name}-hint`}>{hint}</small>}
+        {showError && errors[errorKey] && (
+          <small className="field-error" id={`${formId}-${errorKey}-error`}>
+            {errors[errorKey]}
+          </small>
+        )}
+      </div>
+    );
+  };
+  const vinMessage = {
+    loading: c.vinChecking,
+    found: vinCheck.state === 'found' && c.vinFound(vinCheck),
+    unknown: c.vinUnknown,
+    failed: c.vinFailed,
+  }[vinCheck.state];
   if (status === 'submitted')
     return (
       <div className="form-success" role="status">
@@ -377,9 +570,22 @@ export default function BookingForm({
               </small>
             )}
           </fieldset>
-          {field('vehicle', 'text', true, c.vehicleHint)}
-          {field('vinNumber', 'text', true, c.vinHint)}
-          {field('plateNumber', 'text', true, c.plateHint)}
+          {selectField(
+            'area',
+            <>
+              {areaGroups.map((group) => (
+                <optgroup key={group.name} label={group.name}>
+                  {group.options.map((place) => (
+                    <option key={place} value={place}>
+                      {place}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+              <option value={OTHER}>{c.otherArea}</option>
+            </>,
+            { placeholder: c.selectArea, hint: c.areaHint },
+          )}
           {field(
             'location',
             'text',
@@ -388,6 +594,125 @@ export default function BookingForm({
               ? 'Map pin coordinates are included. Add the street address or ZIP code to help us confirm your visit.'
               : c.locationHint,
           )}
+          <div className="form-field field-wide" hidden={hiddenStep('vinNumber')}>
+            <label htmlFor={`${formId}-vinNumber`}>
+              {c.labels.vinNumber}
+              <span aria-hidden="true"> *</span>
+            </label>
+            <input
+              id={`${formId}-vinNumber`}
+              name="vinNumber"
+              type="text"
+              required
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck="false"
+              value={values.vinNumber}
+              onChange={update}
+              maxLength={17}
+              aria-invalid={Boolean(errors.vinNumber)}
+              aria-describedby={`${formId}-vinNumber-hint ${formId}-vinNumber-status${errors.vinNumber ? ` ${formId}-vinNumber-error` : ''}`}
+            />
+            <small id={`${formId}-vinNumber-hint`}>{c.vinHint}</small>
+            <small
+              id={`${formId}-vinNumber-status`}
+              className={`vin-status vin-status-${vinCheck.state}`}
+              role="status"
+            >
+              {vinMessage || ''}
+              {vinCheck.state === 'found' && vinCheck.cameraFeatures?.length ? (
+                <span className="vin-camera">{c.vinCamera}</span>
+              ) : null}
+            </small>
+            {errors.vinNumber && (
+              <small className="field-error" id={`${formId}-vinNumber-error`}>
+                {errors.vinNumber}
+              </small>
+            )}
+          </div>
+          {selectField(
+            'vehicleYear',
+            years.map((year) => (
+              <option key={year} value={year}>
+                {year}
+              </option>
+            )),
+            { placeholder: c.selectYear, errorKey: 'vehicle', showError: false },
+          )}
+          {selectField(
+            'vehicleMake',
+            <>
+              {vehicleMakes.map((make) => (
+                <option key={make} value={make}>
+                  {make}
+                </option>
+              ))}
+              <option value={OTHER_MAKE}>{c.otherMake}</option>
+            </>,
+            { placeholder: c.selectMake, errorKey: 'vehicle', showError: false },
+          )}
+          {!makeIsOther &&
+            selectField(
+              'vehicleModel',
+              <>
+                {modelOptions.map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+                {values.vehicleMake && values.vehicleYear && (
+                  <option value={OTHER}>{c.otherModel}</option>
+                )}
+              </>,
+              {
+                placeholder:
+                  models.state === 'loading' ? c.loadingModels : c.selectModel,
+                hint:
+                  models.state === 'failed' ? c.modelsUnavailable : undefined,
+                errorKey: 'vehicle',
+                showError: !typeModel,
+                disabled:
+                  !values.vehicleMake ||
+                  !values.vehicleYear ||
+                  models.state === 'loading' ||
+                  models.state === 'failed',
+                wide: !typeModel,
+              },
+            )}
+          {typeModel && (
+            <div
+              className={`form-field ${makeIsOther ? 'field-wide' : ''}`}
+              hidden={hiddenStep('vehicleOther')}
+            >
+              <label htmlFor={`${formId}-vehicleOther`}>
+                {makeIsOther
+                  ? c.labels.vehicleOtherMake
+                  : c.labels.vehicleOtherModel}
+                <span aria-hidden="true"> *</span>
+              </label>
+              <input
+                id={`${formId}-vehicleOther`}
+                name="vehicleOther"
+                type="text"
+                required
+                autoComplete="off"
+                maxLength={120}
+                value={values.vehicleOther}
+                onChange={update}
+                aria-invalid={Boolean(errors.vehicle) && !values.vehicleOther.trim()}
+                aria-describedby={`${formId}-vehicleOther-hint${errors.vehicle ? ` ${formId}-vehicle-error` : ''}`}
+              />
+              <small id={`${formId}-vehicleOther-hint`}>
+                {makeIsOther ? c.otherMakeHint : c.otherModelHint}
+              </small>
+              {errors.vehicle && (
+                <small className="field-error" id={`${formId}-vehicle-error`}>
+                  {errors.vehicle}
+                </small>
+              )}
+            </div>
+          )}
+          {field('plateNumber', 'text', true, c.plateHint)}
           {field('fullName', 'text', true)}
           {field('phone', 'tel', true)}
           {field('email', 'email', true)}

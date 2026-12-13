@@ -55,3 +55,7 @@ end;
 $$;
 revoke execute on function hit_rate(text, int) from public, anon, authenticated;
 grant execute on function hit_rate(text, int) to service_role;
+
+-- Some new projects don't grant table access automatically. Server role only.
+grant select, insert, update, delete on requests, rate_hits to service_role;
+revoke all on requests, rate_hits from anon, authenticated;

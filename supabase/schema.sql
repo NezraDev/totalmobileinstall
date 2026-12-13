@@ -59,3 +59,67 @@ grant execute on function hit_rate(text, int) to service_role;
 -- Some new projects don't grant table access automatically. Server role only.
 grant select, insert, update, delete on requests, rate_hits to service_role;
 revoke all on requests, rate_hits from anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Admin accounts (invite only). The superadmin row is created automatically on
+-- first sign-in from SUPERADMIN_EMAIL + ADMIN_PASSWORD_HASH.
+-- Permissions: requests.view, requests.edit, requests.delete, team.manage
+
+create table if not exists admin_users (
+  id             uuid primary key default gen_random_uuid(),
+  email          text not null unique check (email = lower(email)),
+  password_hash  text not null,
+  role           text not null default 'viewer'
+                 check (role in ('superadmin', 'manager', 'editor', 'viewer', 'custom')),
+  permissions    text[] not null default '{}',
+  active         boolean not null default true,
+  created_at     timestamptz not null default now(),
+  last_login_at  timestamptz
+);
+
+create table if not exists admin_invites (
+  id           uuid primary key default gen_random_uuid(),
+  email        text not null check (email = lower(email)),
+  role         text not null check (role in ('manager', 'editor', 'viewer', 'custom')),
+  permissions  text[] not null default '{}',
+  token_hash   text not null unique,
+  invited_by   uuid references admin_users (id) on delete set null,
+  created_at   timestamptz not null default now(),
+  expires_at   timestamptz not null,
+  used_at      timestamptz,
+  revoked      boolean not null default false
+);
+create index if not exists admin_invites_email_idx on admin_invites (email);
+
+-- One-time email codes. Only a salted hash of the code is stored.
+create table if not exists admin_otps (
+  id          uuid primary key default gen_random_uuid(),
+  email       text not null,
+  purpose     text not null check (purpose in ('invite', 'reset')),
+  code_hash   text not null,
+  salt        text not null,
+  payload     jsonb not null default '{}',
+  attempts    int not null default 0,
+  created_at  timestamptz not null default now(),
+  expires_at  timestamptz not null,
+  used_at     timestamptz
+);
+create index if not exists admin_otps_email_idx on admin_otps (email, purpose, created_at desc);
+
+-- Server-side sessions, so deactivating an account signs it out immediately.
+create table if not exists admin_sessions (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references admin_users (id) on delete cascade,
+  token_hash  text not null unique,
+  created_at  timestamptz not null default now(),
+  expires_at  timestamptz not null
+);
+create index if not exists admin_sessions_user_idx on admin_sessions (user_id);
+
+alter table admin_users    enable row level security;
+alter table admin_invites  enable row level security;
+alter table admin_otps     enable row level security;
+alter table admin_sessions enable row level security;
+grant select, insert, update, delete
+  on admin_users, admin_invites, admin_otps, admin_sessions to service_role;
+revoke all on admin_users, admin_invites, admin_otps, admin_sessions from anon, authenticated;

@@ -1,20 +1,41 @@
 import {
   createHash,
-  createHmac,
   randomBytes,
+  randomInt,
   scryptSync,
   timingSafeEqual,
 } from 'node:crypto';
 import { createDb, createLimiter, REQUEST_STATUSES } from './db.mjs';
+import { createGmailCopySender } from './customerCopy.mjs';
+import { adminPage } from './adminPage.mjs';
 import { findService } from '../src/content/services.js';
 import { requestTypes } from '../src/integrations/contactValidation.js';
+import { business } from '../src/content/business.js';
+
+export const PERMISSIONS = [
+  'requests.view',
+  'requests.edit',
+  'requests.delete',
+  'team.manage',
+];
+export const ROLE_PRESETS = {
+  viewer: ['requests.view'],
+  editor: ['requests.view', 'requests.edit'],
+  manager: [...PERMISSIONS],
+};
+const ROLES = [...Object.keys(ROLE_PRESETS), 'custom'];
 
 const SESSION_COOKIE = 'tmi_admin';
 const SESSION_MS = 12 * 60 * 60 * 1000;
+const INVITE_MS = 7 * 24 * 60 * 60 * 1000;
+const OTP_MS = 10 * 60 * 1000;
+const OTP_ATTEMPTS = 5;
 const PAGE_SIZE = 50;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RESEND_FROM = 'Total Mobile Install <amartin@totalmobileinstall.com>';
 
-/** Returns "scrypt$salt$hash" for the ADMIN_PASSWORD_HASH environment variable. */
+/** Returns "scrypt$salt$hash" for ADMIN_PASSWORD_HASH and stored passwords. */
 export function hashAdminPassword(password) {
   const salt = randomBytes(16);
   const hash = scryptSync(String(password), salt, 32);
@@ -33,24 +54,64 @@ export function verifyAdminPassword(password, stored) {
   return expected.length > 0 && timingSafeEqual(actual, expected);
 }
 
-// Sessions are signed with a key derived from the password hash, so changing the
-// password signs everyone out. No extra secret is needed.
-const sessionKey = (stored) =>
-  createHash('sha256').update(`tmi-admin-session:${stored}`).digest();
+// Compared against when the email is unknown, so response time doesn't reveal accounts.
+const DUMMY_HASH = hashAdminPassword(randomBytes(16).toString('hex'));
+const sha = (value) => createHash('sha256').update(String(value)).digest('hex');
+const newToken = () => randomBytes(32).toString('base64url');
+const iso = (ms) => new Date(ms).toISOString();
+const cleanEmail = (value) =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
+const validEmail = (email) => email.length <= 254 && EMAIL.test(email);
+const passwordProblem = (password) =>
+  typeof password !== 'string' || password.length < 12
+    ? 'Use a password of at least 12 characters.'
+    : password.length > 200
+      ? 'Use a password of 200 characters or fewer.'
+      : null;
 
-function signSession(stored, expires) {
-  const sig = createHmac('sha256', sessionKey(stored))
-    .update(String(expires))
-    .digest('base64url');
-  return `${expires}.${sig}`;
+export function permissionsOf(user) {
+  if (!user) return [];
+  if (user.role === 'superadmin') return [...PERMISSIONS];
+  return (user.permissions || []).filter((p) => PERMISSIONS.includes(p));
 }
 
-function validSession(stored, value, time) {
-  const [expires, sig] = String(value || '').split('.');
-  if (!expires || !sig || Number(expires) < time) return false;
-  const expected = Buffer.from(signSession(stored, expires).split('.')[1]);
-  const given = Buffer.from(sig);
-  return expected.length === given.length && timingSafeEqual(expected, given);
+const escapeHtml = (value) =>
+  String(value ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+
+function mailTemplate({ heading, lines, code, link, linkLabel }) {
+  const text = [heading, '', ...lines, code ? `\nCode: ${code}` : '', link ? `\n${linkLabel}: ${link}` : '']
+    .filter((l) => l !== '')
+    .join('\n');
+  const html = `<div style="font-family:Segoe UI,Helvetica,Arial,sans-serif;max-width:520px;color:#0b1033">
+<h1 style="font-size:20px;color:#011a82">${escapeHtml(heading)}</h1>
+${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('')}
+${code ? `<p style="font-size:28px;font-weight:700;letter-spacing:6px">${escapeHtml(code)}</p>` : ''}
+${link ? `<p><a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 20px;background:#d30103;color:#fff;text-decoration:none;border-radius:3px;font-weight:700">${escapeHtml(linkLabel)}</a></p>` : ''}
+<p style="color:#5b6385;font-size:13px">${escapeHtml(business.name)} admin. If you didn't expect this email, you can ignore it.</p>
+</div>`;
+  return { text, html };
+}
+
+/** Gmail (already used for customer copies) if set up, otherwise Resend, otherwise null. */
+function defaultMailer(env, request = fetch) {
+  const gmail = createGmailCopySender(env);
+  if (gmail) return gmail;
+  if (!env.RESEND_API_KEY) return null;
+  return async ({ to, subject, text, html }) => {
+    const response = await request('https://api.resend.com/emails', {
+      method: 'POST',
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from: RESEND_FROM, to: [to], subject, text, html }),
+    });
+    if (!response.ok) throw new Error(`Resend status ${response.status}`);
+  };
 }
 
 const securityHeaders = {
@@ -61,248 +122,428 @@ const securityHeaders = {
   'X-Frame-Options': 'DENY',
 };
 
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export function createAdminHandler({
   env = process.env,
   db = createDb(env),
   now = Date.now,
+  sendMail = defaultMailer(env),
 } = {}) {
-  const stored = env.ADMIN_PASSWORD_HASH || '';
+  const superEmail = cleanEmail(env.SUPERADMIN_EMAIL);
+  const superHash = env.ADMIN_PASSWORD_HASH || '';
   const { limited } = createLimiter({ db, now });
 
   const json = (status, body, extra = {}) =>
     new Response(JSON.stringify(body), {
       status,
-      headers: {
-        ...securityHeaders,
-        'Content-Type': 'application/json',
-        ...extra,
-      },
+      headers: { ...securityHeaders, 'Content-Type': 'application/json', ...extra },
     });
 
-  const cookie = (request, value, maxAge) => {
+  const sessionCookie = (request, value, maxAge) => {
     const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
     return `${SESSION_COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${secure}`;
   };
 
-  const signedIn = (request) =>
-    validSession(
-      stored,
-      request.headers
-        .get('cookie')
-        ?.match(new RegExp(`(?:^|; )${SESSION_COOKIE}=([^;]+)`))?.[1],
-      now(),
+  const readCookie = (request) =>
+    request.headers
+      .get('cookie')
+      ?.match(new RegExp(`(?:^|; )${SESSION_COOKIE}=([^;]+)`))?.[1];
+
+  async function readBody(request) {
+    const text = await request.text();
+    if (text.length > 8192) throw new HttpError(413, 'Too large.');
+    try {
+      const body = JSON.parse(text || '{}');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();
+      return body;
+    } catch {
+      throw new HttpError(400, 'Bad request.');
+    }
+  }
+
+  async function guard(key, maximum) {
+    if (await limited(key, maximum))
+      throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
+  }
+
+  async function mail(to, subject, content) {
+    if (!sendMail) throw new HttpError(503, 'Email sending is not set up yet.');
+    try {
+      await sendMail({ to, subject, ...mailTemplate(content) });
+    } catch (error) {
+      console.error('[admin] Email could not be sent', {
+        errorType: error?.code || error?.name || 'unknown',
+      });
+      throw new HttpError(502, 'The email could not be sent. Try again.');
+    }
+  }
+
+  // ---- sessions ----
+  async function startSession(request, user) {
+    const token = newToken();
+    await db.insert('admin_sessions', {
+      user_id: user.id,
+      token_hash: sha(token),
+      expires_at: iso(now() + SESSION_MS),
+    });
+    await db.update('admin_users', { id: `eq.${user.id}` }, { last_login_at: iso(now()) });
+    return sessionCookie(request, token, SESSION_MS / 1000);
+  }
+
+  async function currentUser(request) {
+    const token = readCookie(request);
+    if (!token || token.length > 100) return null;
+    const [session] = await db.select('admin_sessions', { token_hash: `eq.${sha(token)}` });
+    if (!session || Date.parse(session.expires_at) <= now()) return null;
+    const [user] = await db.select('admin_users', { id: `eq.${session.user_id}` });
+    if (!user?.active) return null;
+    // A superadmin row only counts while it still matches SUPERADMIN_EMAIL.
+    if (user.role === 'superadmin' && user.email !== superEmail) return null;
+    return user;
+  }
+
+  // ---- one-time codes ----
+  async function sendCode(email, purpose, payload, subject, heading) {
+    const code = String(randomInt(0, 1000000)).padStart(6, '0');
+    const salt = randomBytes(16).toString('hex');
+    await db.insert('admin_otps', {
+      email,
+      purpose,
+      payload,
+      salt,
+      code_hash: sha(`${salt}:${code}`),
+      expires_at: iso(now() + OTP_MS),
+    });
+    await mail(email, subject, {
+      heading,
+      lines: ['Enter this code on the admin page. It expires in 10 minutes.'],
+      code,
+    });
+  }
+
+  /** Returns the matching unused code row, or throws. Counts wrong attempts. */
+  async function useCode(email, purpose, code) {
+    const [otp] = await db.select(
+      'admin_otps',
+      { email: `eq.${email}`, purpose: `eq.${purpose}`, used_at: 'is.null' },
+      { order: 'created_at.desc', limit: 1 },
     );
+    const wrong = new HttpError(400, 'That code is wrong or has expired. Request a new one.');
+    if (!otp || Date.parse(otp.expires_at) <= now() || otp.attempts >= OTP_ATTEMPTS)
+      throw wrong;
+    const given = Buffer.from(sha(`${otp.salt}:${String(code ?? '').trim()}`));
+    const expected = Buffer.from(otp.code_hash);
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      await db.update('admin_otps', { id: `eq.${otp.id}` }, { attempts: otp.attempts + 1 });
+      throw wrong;
+    }
+    await db.update('admin_otps', { id: `eq.${otp.id}` }, { used_at: iso(now()) });
+    return otp;
+  }
 
-  // Changes must come from this site (blocks cross-site form posts).
-  const sameOrigin = (request) =>
-    request.headers.get('origin') === new URL(request.url).origin;
+  // ---- invites ----
+  async function openInvite(token) {
+    if (typeof token !== 'string' || !token || token.length > 100)
+      throw new HttpError(400, 'This invite link is not valid.');
+    const [invite] = await db.select('admin_invites', { token_hash: `eq.${sha(token)}` });
+    if (!invite || invite.revoked || invite.used_at || Date.parse(invite.expires_at) <= now())
+      throw new HttpError(400, 'This invite link has expired or was already used. Ask for a new one.');
+    return invite;
+  }
 
-  const shape = (row) => ({
+  async function userByEmail(email) {
+    return (await db.select('admin_users', { email: `eq.${email}` }))[0] || null;
+  }
+
+  /** Permissions from a role choice; non-superadmins cannot grant more than they hold. */
+  function grantFor(actor, role, permissions) {
+    if (!ROLES.includes(role)) throw new HttpError(400, 'Choose a valid role.');
+    const list =
+      role === 'custom'
+        ? [...new Set((Array.isArray(permissions) ? permissions : []).filter((p) => PERMISSIONS.includes(p)))]
+        : ROLE_PRESETS[role];
+    const mine = permissionsOf(actor);
+    if (list.some((p) => !mine.includes(p)))
+      throw new HttpError(403, 'You cannot grant permissions you do not have.');
+    return list;
+  }
+
+  const publicUser = ({ password_hash: _hidden, ...user }) => ({
+    ...user,
+    permissions: permissionsOf(user),
+  });
+
+  const shapeRequest = (row) => ({
     ...row,
     service_name: findService(row.service_id)?.name || row.service_id,
     request_type_label: requestTypes[row.request_type] || row.request_type,
   });
 
+  // ---- routes ----
+  async function route(request, ip, url, path) {
+    const method = request.method;
+    if (method !== 'GET' && request.headers.get('origin') !== url.origin)
+      throw new HttpError(403, 'Forbidden.');
+
+    if (path === '/api/admin/login' && method === 'POST') {
+      const body = await readBody(request);
+      const email = cleanEmail(body.email);
+      await guard(`admin-login:${ip}`, 10);
+      await guard(`admin-login:${sha(email)}`, 10);
+      const wrong = new HttpError(401, 'Wrong email or password.');
+      if (superEmail && superHash && email === superEmail) {
+        if (!verifyAdminPassword(body.password, superHash)) throw wrong;
+        const user = await db.insert(
+          'admin_users',
+          { email, password_hash: superHash, role: 'superadmin', permissions: [], active: true },
+          { upsertOn: 'email' },
+        );
+        return json(200, { ok: true }, { 'Set-Cookie': await startSession(request, user) });
+      }
+      const user = await userByEmail(email);
+      const ok = verifyAdminPassword(body.password, user?.password_hash || DUMMY_HASH);
+      if (!user || !ok || user.role === 'superadmin') throw wrong;
+      if (!user.active) throw new HttpError(403, 'This account is deactivated. Contact the superadmin.');
+      return json(200, { ok: true }, { 'Set-Cookie': await startSession(request, user) });
+    }
+
+    if (path === '/api/admin/logout' && method === 'POST') {
+      const token = readCookie(request);
+      if (token && token.length <= 100)
+        await db.remove('admin_sessions', { token_hash: `eq.${sha(token)}` });
+      return json(200, { ok: true }, { 'Set-Cookie': sessionCookie(request, '', 0) });
+    }
+
+    if (path === '/api/admin/invite/check' && method === 'POST') {
+      const invite = await openInvite((await readBody(request)).token);
+      return json(200, { email: invite.email, role: invite.role });
+    }
+
+    if (path === '/api/admin/invite/accept' && method === 'POST') {
+      const body = await readBody(request);
+      const invite = await openInvite(body.token);
+      const problem = passwordProblem(body.password);
+      if (problem) throw new HttpError(400, problem);
+      if (await userByEmail(invite.email)) throw new HttpError(409, 'An account with this email already exists.');
+      await guard(`admin-otp:${ip}`, 10);
+      await guard(`admin-otp:${sha(invite.email)}`, 3);
+      await sendCode(
+        invite.email,
+        'invite',
+        { invite_id: invite.id, password_hash: hashAdminPassword(body.password) },
+        `Your ${business.name} admin code`,
+        'Confirm your admin account',
+      );
+      return json(200, { sent: true, email: invite.email });
+    }
+
+    if (path === '/api/admin/invite/verify' && method === 'POST') {
+      const body = await readBody(request);
+      const invite = await openInvite(body.token);
+      await guard(`admin-verify:${ip}`, 20);
+      const otp = await useCode(invite.email, 'invite', body.code);
+      if (otp.payload?.invite_id !== invite.id || !otp.payload?.password_hash)
+        throw new HttpError(400, 'That code is wrong or has expired. Request a new one.');
+      if (await userByEmail(invite.email)) throw new HttpError(409, 'An account with this email already exists.');
+      const user = await db.insert('admin_users', {
+        email: invite.email,
+        password_hash: otp.payload.password_hash,
+        role: invite.role,
+        permissions: invite.permissions,
+        active: true,
+      });
+      await db.update('admin_invites', { id: `eq.${invite.id}` }, { used_at: iso(now()) });
+      return json(200, { ok: true }, { 'Set-Cookie': await startSession(request, user) });
+    }
+
+    if (path === '/api/admin/password/forgot' && method === 'POST') {
+      const email = cleanEmail((await readBody(request)).email);
+      if (!sendMail) throw new HttpError(503, 'Email sending is not set up yet.');
+      await guard(`admin-otp:${ip}`, 10);
+      await guard(`admin-otp:${sha(email)}`, 3);
+      const user = validEmail(email) ? await userByEmail(email) : null;
+      // Same answer whether or not the account exists.
+      if (user?.active && user.role !== 'superadmin')
+        await sendCode(email, 'reset', {}, `Reset your ${business.name} admin password`, 'Reset your password');
+      return json(200, { sent: true });
+    }
+
+    if (path === '/api/admin/password/reset' && method === 'POST') {
+      const body = await readBody(request);
+      const email = cleanEmail(body.email);
+      const problem = passwordProblem(body.password);
+      if (problem) throw new HttpError(400, problem);
+      await guard(`admin-verify:${ip}`, 20);
+      const user = await userByEmail(email);
+      if (!user?.active || user.role === 'superadmin')
+        throw new HttpError(400, 'That code is wrong or has expired. Request a new one.');
+      await useCode(email, 'reset', body.code);
+      await db.update('admin_users', { id: `eq.${user.id}` }, { password_hash: hashAdminPassword(body.password) });
+      await db.remove('admin_sessions', { user_id: `eq.${user.id}` });
+      return json(200, { ok: true });
+    }
+
+    // ---- everything below needs a signed-in, active account ----
+    const actor = await currentUser(request);
+    if (!actor) return json(401, { error: 'Sign in first.' });
+    const can = permissionsOf(actor);
+    const need = (permission) => {
+      if (!can.includes(permission)) throw new HttpError(403, 'You do not have permission for this.');
+    };
+
+    if (path === '/api/admin/me' && method === 'GET')
+      return json(200, { email: actor.email, role: actor.role, permissions: can, allPermissions: PERMISSIONS, roles: ROLE_PRESETS });
+
+    if (path === '/api/admin/requests' && method === 'GET') {
+      need('requests.view');
+      const status = url.searchParams.get('status') || '';
+      if (status && !REQUEST_STATUSES.includes(status)) throw new HttpError(400, 'Unknown status.');
+      const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1));
+      const { rows, total } = await db.listRequests({ status, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
+      return json(200, { rows: rows.map(shapeRequest), total, page, pageSize: PAGE_SIZE, statuses: REQUEST_STATUSES });
+    }
+
+    const requestMatch = path.match(/^\/api\/admin\/requests\/([^/]+)$/);
+    if (requestMatch) {
+      if (!UUID.test(requestMatch[1])) throw new HttpError(400, 'Bad id.');
+      const filter = { id: `eq.${requestMatch[1]}` };
+      if (method === 'PATCH') {
+        need('requests.edit');
+        const body = await readBody(request);
+        const patch = {};
+        if (body.status !== undefined) {
+          if (!REQUEST_STATUSES.includes(body.status)) throw new HttpError(400, 'Unknown status.');
+          patch.status = body.status;
+        }
+        if (body.notes !== undefined) {
+          if (typeof body.notes !== 'string' || body.notes.length > 2000)
+            throw new HttpError(400, 'Notes must be 2000 characters or fewer.');
+          patch.notes = body.notes;
+        }
+        if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to update.');
+        const [row] = await db.update('requests', filter, patch);
+        return row ? json(200, { row: shapeRequest(row) }) : json(404, { error: 'Not found.' });
+      }
+      if (method === 'DELETE') {
+        need('requests.delete');
+        const removed = await db.remove('requests', filter);
+        return removed.length ? json(200, { ok: true }) : json(404, { error: 'Not found.' });
+      }
+    }
+
+    if (path === '/api/admin/team' && method === 'GET') {
+      need('team.manage');
+      const users = await db.select('admin_users', {}, { order: 'created_at.asc' });
+      const invites = (
+        await db.select('admin_invites', { used_at: 'is.null', revoked: 'eq.false' }, { order: 'created_at.desc' })
+      ).filter((i) => Date.parse(i.expires_at) > now());
+      return json(200, {
+        me: actor.id,
+        users: users
+          .filter((u) => u.role !== 'superadmin' || u.email === superEmail)
+          .map(publicUser),
+        invites: invites.map(({ token_hash: _hidden, ...invite }) => invite),
+      });
+    }
+
+    if (path === '/api/admin/team/invites' && method === 'POST') {
+      need('team.manage');
+      const body = await readBody(request);
+      const email = cleanEmail(body.email);
+      if (!validEmail(email)) throw new HttpError(400, 'Enter a valid email address.');
+      if (email === superEmail || (await userByEmail(email)))
+        throw new HttpError(409, 'This email already has an account.');
+      const permissions = grantFor(actor, body.role, body.permissions);
+      await guard(`admin-invite:${actor.id}`, 20);
+      await db.update('admin_invites', { email: `eq.${email}`, used_at: 'is.null' }, { revoked: true });
+      const token = newToken();
+      const invite = await db.insert('admin_invites', {
+        email,
+        role: body.role,
+        permissions,
+        token_hash: sha(token),
+        invited_by: actor.id,
+        expires_at: iso(now() + INVITE_MS),
+      });
+      // The token sits after "#", so it never reaches server logs or Referer headers.
+      const link = `${env.ADMIN_BASE_URL || url.origin}/admin#invite=${token}`;
+      let emailed = true;
+      try {
+        await mail(email, `You're invited to the ${business.name} admin`, {
+          heading: `You're invited to the ${business.name} admin`,
+          lines: [
+            `${actor.email} invited you as ${body.role}.`,
+            'Open the link, choose a password, and confirm with the code we email you. The link expires in 7 days.',
+          ],
+          link,
+          linkLabel: 'Accept invite',
+        });
+      } catch {
+        emailed = false;
+      }
+      const { token_hash: _hidden, ...safe } = invite;
+      // If email failed, the inviter can copy the link and send it another way.
+      return json(201, { invite: safe, emailed, ...(emailed ? {} : { link }) });
+    }
+
+    const inviteMatch = path.match(/^\/api\/admin\/team\/invites\/([^/]+)$/);
+    if (inviteMatch && method === 'DELETE') {
+      need('team.manage');
+      if (!UUID.test(inviteMatch[1])) throw new HttpError(400, 'Bad id.');
+      await db.update('admin_invites', { id: `eq.${inviteMatch[1]}` }, { revoked: true });
+      return json(200, { ok: true });
+    }
+
+    const userMatch = path.match(/^\/api\/admin\/team\/users\/([^/]+)$/);
+    if (userMatch && method === 'PATCH') {
+      need('team.manage');
+      if (!UUID.test(userMatch[1])) throw new HttpError(400, 'Bad id.');
+      const [target] = await db.select('admin_users', { id: `eq.${userMatch[1]}` });
+      if (!target) return json(404, { error: 'Not found.' });
+      if (target.role === 'superadmin') throw new HttpError(403, 'The superadmin cannot be changed here.');
+      if (target.id === actor.id) throw new HttpError(403, 'You cannot change your own account.');
+      // Only the superadmin can change another manager.
+      if (actor.role !== 'superadmin' && permissionsOf(target).includes('team.manage'))
+        throw new HttpError(403, 'Only the superadmin can change a team manager.');
+      const body = await readBody(request);
+      const patch = {};
+      if (body.role !== undefined) {
+        patch.permissions = grantFor(actor, body.role, body.permissions);
+        patch.role = body.role;
+      }
+      if (body.active !== undefined) {
+        if (typeof body.active !== 'boolean') throw new HttpError(400, 'Bad value.');
+        patch.active = body.active;
+      }
+      if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to update.');
+      const [row] = await db.update('admin_users', { id: `eq.${target.id}` }, patch);
+      if (patch.active === false) await db.remove('admin_sessions', { user_id: `eq.${target.id}` });
+      return json(200, { user: publicUser(row) });
+    }
+
+    return json(404, { error: 'Not found.' });
+  }
+
   return async (request, ip = 'unknown') => {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
-
     if (path === '/admin' && request.method === 'GET') return adminPage();
-    if (!stored || !db)
+    if (!db || !superEmail || !superHash)
       return json(503, {
-        error: 'Admin is not set up yet. Add ADMIN_PASSWORD_HASH and the Supabase variables.',
+        error: 'Admin is not set up yet. Add SUPERADMIN_EMAIL, ADMIN_PASSWORD_HASH and the Supabase variables.',
       });
-
-    if (path === '/api/admin/login' && request.method === 'POST') {
-      if (!sameOrigin(request)) return json(403, { error: 'Forbidden' });
-      if (await limited(`admin-login:${ip}`, 10))
-        return json(429, { error: 'Too many attempts. Try again in 15 minutes.' });
-      const body = await request.json().catch(() => null);
-      if (!verifyAdminPassword(body?.password, stored))
-        return json(401, { error: 'Wrong password.' });
-      return json(
-        200,
-        { ok: true },
-        { 'Set-Cookie': cookie(request, signSession(stored, now() + SESSION_MS), SESSION_MS / 1000) },
-      );
-    }
-
-    if (path === '/api/admin/logout' && request.method === 'POST') {
-      if (!sameOrigin(request)) return json(403, { error: 'Forbidden' });
-      return json(200, { ok: true }, { 'Set-Cookie': cookie(request, '', 0) });
-    }
-
-    if (!signedIn(request)) return json(401, { error: 'Sign in first.' });
-
     try {
-      if (path === '/api/admin/requests' && request.method === 'GET') {
-        const status = url.searchParams.get('status') || '';
-        if (status && !REQUEST_STATUSES.includes(status))
-          return json(400, { error: 'Unknown status.' });
-        const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1));
-        const { rows, total } = await db.listRequests({
-          status,
-          limit: PAGE_SIZE,
-          offset: (page - 1) * PAGE_SIZE,
-        });
-        return json(200, {
-          rows: rows.map(shape),
-          total,
-          page,
-          pageSize: PAGE_SIZE,
-          statuses: REQUEST_STATUSES,
-        });
-      }
-
-      const match = path.match(/^\/api\/admin\/requests\/([^/]+)$/);
-      if (match && request.method === 'PATCH') {
-        if (!sameOrigin(request)) return json(403, { error: 'Forbidden' });
-        if (!UUID.test(match[1])) return json(400, { error: 'Bad id.' });
-        const body = await request.json().catch(() => null);
-        const patch = {};
-        if (body?.status !== undefined) {
-          if (!REQUEST_STATUSES.includes(body.status))
-            return json(400, { error: 'Unknown status.' });
-          patch.status = body.status;
-        }
-        if (body?.notes !== undefined) {
-          if (typeof body.notes !== 'string' || body.notes.length > 2000)
-            return json(400, { error: 'Notes must be 2000 characters or fewer.' });
-          patch.notes = body.notes;
-        }
-        if (!Object.keys(patch).length) return json(400, { error: 'Nothing to update.' });
-        const row = await db.updateRequest(match[1], patch);
-        return row ? json(200, { row: shape(row) }) : json(404, { error: 'Not found.' });
-      }
+      return await route(request, ip, url, path);
     } catch (error) {
-      console.error('[admin] Database request failed', {
-        errorType: error?.name || 'unknown',
-      });
+      if (error instanceof HttpError) return json(error.status, { error: error.message });
+      console.error('[admin] Request failed', { errorType: error?.name || 'unknown' });
       return json(502, { error: 'The database could not be reached. Try again.' });
     }
-    return json(404, { error: 'Not found.' });
   };
-}
-
-function adminPage() {
-  const nonce = randomBytes(16).toString('base64');
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>Requests | Total Mobile Install admin</title>
-<style nonce="${nonce}">
-:root{--blue:#011a82;--red:#d30103;--line:#d9deef;--muted:#5b6385}
-*{box-sizing:border-box}
-body{margin:0;font:15px/1.5 'Segoe UI',Helvetica,Arial,sans-serif;color:#0b1033;background:#f5f7fd}
-header{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:14px 20px;background:var(--blue);color:#fff}
-header h1{margin:0;font-size:18px;font-weight:600}
-main{max-width:1200px;margin:0 auto;padding:20px}
-button,select,input,textarea{font:inherit}
-button{padding:8px 14px;border:0;border-radius:3px;background:var(--red);color:#fff;font-weight:600;cursor:pointer}
-button.quiet{background:transparent;color:inherit;border:1px solid currentColor}
-button:disabled{opacity:.5;cursor:default}
-:focus-visible{outline:2px solid var(--red);outline-offset:2px}
-.login{max-width:360px;margin:60px auto;padding:24px;background:#fff;border:1px solid var(--line);border-radius:4px}
-.login label,.login input{display:block;width:100%}
-.login input{margin:6px 0 14px;padding:10px;border:1px solid var(--line);border-radius:3px}
-.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}
-.bar select{padding:6px}
-.count{color:var(--muted)}
-.card{background:#fff;border:1px solid var(--line);border-radius:4px;padding:14px 16px;margin-bottom:12px}
-.card h2{margin:0 0 4px;font-size:16px}
-.meta{color:var(--muted);font-size:13px;margin-bottom:8px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:4px 16px;margin-bottom:10px}
-.grid b{font-weight:600}
-.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;background:#e8ecfa;margin-left:6px}
-.badge.warn{background:#fde2e2;color:#8a0002}
-.edit{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
-.edit textarea{flex:1 1 280px;min-height:38px;padding:6px;border:1px solid var(--line);border-radius:3px}
-.msg{white-space:pre-wrap;background:#f5f7fd;padding:8px;border-radius:3px;margin:0 0 10px}
-.error{color:#8a0002}
-.pager{display:flex;gap:8px;justify-content:center;margin-top:16px}
-[hidden]{display:none!important}
-</style>
-</head>
-<body>
-<header><h1>Total Mobile Install: requests</h1><button class="quiet" id="logout" hidden>Sign out</button></header>
-<main>
-<form class="login" id="login" hidden>
-<label for="password">Admin password</label>
-<input id="password" type="password" autocomplete="current-password" required>
-<button>Sign in</button>
-<p class="error" id="login-error" role="alert"></p>
-</form>
-<section id="app" hidden>
-<div class="bar">
-<label>Status <select id="status"><option value="">All</option></select></label>
-<button class="quiet" id="refresh">Refresh</button>
-<span class="count" id="count"></span>
-</div>
-<p class="error" id="app-error" role="alert"></p>
-<div id="list"></div>
-<div class="pager"><button class="quiet" id="prev">Previous</button><button class="quiet" id="next">Next</button></div>
-</section>
-</main>
-<script nonce="${nonce}">
-(function(){
-var $=function(id){return document.getElementById(id)};
-var state={page:1,status:'',pageSize:50,total:0};
-function el(tag,props,kids){var n=document.createElement(tag);for(var k in props||{}){if(k==='text')n.textContent=props[k];else n.setAttribute(k,props[k])}(kids||[]).forEach(function(c){if(c)n.appendChild(c)});return n}
-function api(path,opts){opts=opts||{};opts.headers={'Content-Type':'application/json'};opts.credentials='same-origin';return fetch(path,opts).then(function(r){return r.json().catch(function(){return {}}).then(function(b){b.status=r.status;return b})})}
-function show(signedIn){$('login').hidden=signedIn;$('app').hidden=!signedIn;$('logout').hidden=!signedIn;if(!signedIn)$('password').focus()}
-function field(label,value,href){if(!value)return null;var v=href?el('a',{href:href,text:value}):document.createTextNode(value);return el('div',{},[el('b',{text:label+': '}),v])}
-function card(r){
-  var created=new Date(r.created_at).toLocaleString('en-US',{timeZone:'America/Chicago'});
-  var title=el('h2',{text:r.full_name});
-  title.appendChild(el('span',{class:'badge',text:r.status}));
-  if(r.action_clicked)title.appendChild(el('span',{class:'badge warn',text:'Clicked '+r.action_clicked}));
-  if(!r.email_sent)title.appendChild(el('span',{class:'badge warn',text:'Email not sent'}));
-  var select=el('select',{'aria-label':'Status for '+r.full_name});
-  state.statuses.forEach(function(s){var o=el('option',{value:s,text:s});if(s===r.status)o.selected=true;select.appendChild(o)});
-  var notes=el('textarea',{'aria-label':'Notes for '+r.full_name,maxlength:'2000',placeholder:'Notes'});notes.value=r.notes||'';
-  var save=el('button',{text:'Save'});var saved=el('span',{class:'count',role:'status'});
-  save.addEventListener('click',function(){save.disabled=true;saved.textContent='';api('/api/admin/requests/'+r.id,{method:'PATCH',body:JSON.stringify({status:select.value,notes:notes.value})}).then(function(b){save.disabled=false;if(b.status===401)return show(false);saved.textContent=b.row?'Saved':(b.error||'Could not save')})});
-  return el('article',{class:'card'},[title,
-    el('div',{class:'meta',text:created+' · '+r.request_type_label}),
-    el('div',{class:'grid'},[field('Phone',r.phone,'tel:'+r.phone),field('Email',r.email,'mailto:'+r.email),field('Service',r.service_name),field('Vehicle',r.vehicle),field('Location',r.location),field('Preferred date',r.preferred_date)]),
-    r.message?el('p',{class:'msg',text:r.message}):null,
-    el('div',{class:'edit'},[select,notes,save,saved])]);
-}
-function load(){
-  $('app-error').textContent='';
-  api('/api/admin/requests?page='+state.page+(state.status?'&status='+state.status:'')).then(function(b){
-    if(b.status===401)return show(false);
-    show(true);
-    if(!b.rows){$('app-error').textContent=b.error||'Could not load requests.';return}
-    state.statuses=b.statuses;state.total=b.total||0;state.pageSize=b.pageSize;
-    var sel=$('status');if(sel.options.length===1)b.statuses.forEach(function(s){sel.appendChild(el('option',{value:s,text:s}))});
-    var list=$('list');list.textContent='';
-    if(!b.rows.length)list.appendChild(el('p',{class:'count',text:'No requests here yet.'}));
-    b.rows.forEach(function(r){list.appendChild(card(r))});
-    $('count').textContent=state.total+' request'+(state.total===1?'':'s');
-    $('prev').disabled=state.page<=1;$('next').disabled=state.page*state.pageSize>=state.total;
-  }).catch(function(){$('app-error').textContent='Could not reach the server.'});
-}
-$('login').addEventListener('submit',function(e){e.preventDefault();$('login-error').textContent='';api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('password').value})}).then(function(b){if(b.ok){$('password').value='';load()}else $('login-error').textContent=b.error||'Could not sign in.'})});
-$('logout').addEventListener('click',function(){api('/api/admin/logout',{method:'POST'}).then(function(){show(false)})});
-$('status').addEventListener('change',function(e){state.status=e.target.value;state.page=1;load()});
-$('refresh').addEventListener('click',load);
-$('prev').addEventListener('click',function(){state.page--;load()});
-$('next').addEventListener('click',function(){state.page++;load()});
-load();
-})();
-</script>
-</body>
-</html>`;
-  return new Response(html, {
-    status: 200,
-    headers: {
-      ...securityHeaders,
-      'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
-    },
-  });
 }

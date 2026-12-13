@@ -16,6 +16,7 @@
     "test:email": "node scripts/email-server-check.mjs",
     "test:chatbot": "node scripts/chatbot-check.mjs",
     "test:backend": "node scripts/backend-check.mjs",
+    "test:admin-browser": "node scripts/admin-browser-check.mjs",
     "admin:hash": "node scripts/hash-admin-password.mjs"
   },
   "dependencies": {

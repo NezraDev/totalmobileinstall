@@ -10,6 +10,7 @@ import {
 } from '../server/admin.mjs';
 import { createActionToken, readActionToken } from '../server/requestActions.mjs';
 import { config as adminConfig } from '../netlify/functions/admin.mjs';
+import { fakeDb } from './fakeDb.mjs';
 
 const origin = 'https://website.test';
 const valid = {
@@ -29,36 +30,6 @@ const contactRequest = (body = valid) =>
     headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-
-function fakeDb({ failInsert = false, failRate = false } = {}) {
-  const rows = [];
-  const hits = new Map();
-  return {
-    rows,
-    hits,
-    async insertRequest(values) {
-      if (failInsert) throw new Error('down');
-      const id = `00000000-0000-4000-8000-${String(rows.length + 1).padStart(12, '0')}`;
-      rows.push({ id, created_at: new Date().toISOString(), status: 'new', email_sent: false, ...values, service_id: values.serviceId, request_type: values.requestType, full_name: values.fullName });
-      return id;
-    },
-    async updateRequest(id, patch) {
-      const row = rows.find((r) => r.id === id);
-      if (!row) return null;
-      Object.assign(row, patch);
-      return row;
-    },
-    async listRequests({ status }) {
-      const list = rows.filter((r) => !status || r.status === status);
-      return { rows: list, total: list.length };
-    },
-    async hitRate(key) {
-      if (failRate) throw new Error('down');
-      hits.set(key, (hits.get(key) || 0) + 1);
-      return hits.get(key);
-    },
-  };
-}
 
 // 1. A request is saved, then the email status is recorded.
 {
@@ -179,73 +150,179 @@ function fakeDb({ failInsert = false, failRate = false } = {}) {
   assert.match(calls[2].url, /status=eq.new/);
 }
 
-// 7. Admin: password hashing, sign-in, listing, updating, and protection.
+// 7. Admin accounts: superadmin, invites with email codes, roles, deactivation, resets.
 {
   assert.deepEqual(adminConfig.path, ['/admin', '/api/admin/*']);
-  const hash = hashAdminPassword('correct horse battery');
-  assert.equal(verifyAdminPassword('correct horse battery', hash), true);
+  const hash = hashAdminPassword('boss password 123');
+  assert.equal(verifyAdminPassword('boss password 123', hash), true);
   assert.equal(verifyAdminPassword('wrong', hash), false);
   assert.equal(verifyAdminPassword('x', ''), false);
 
   const db = fakeDb();
-  await db.insertRequest({ ...valid, requestType: 'urgent' });
-  const admin = createAdminHandler({ env: { ADMIN_PASSWORD_HASH: hash }, db });
+  const requestId = await db.insertRequest({ ...valid, requestType: 'urgent' });
+  const mails = [];
+  let time = Date.now();
+  const env = { SUPERADMIN_EMAIL: 'Boss@Example.test', ADMIN_PASSWORD_HASH: hash };
+  const admin = createAdminHandler({ env, db, now: () => time, sendMail: async (m) => mails.push(m) });
   const site = 'https://site.test';
-  const call = (path, { method = 'GET', body, cookie, from = site } = {}) =>
+  let ipCounter = 0;
+  const call = (path, { method = 'GET', body, cookie, from = site, ip } = {}) =>
     admin(
       new Request(`${site}${path}`, {
         method,
         headers: { Origin: from, 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       }),
-      '1.2.3.4',
+      ip || `10.0.0.${++ipCounter}`,
     );
+  const cookieOf = (res) => res.headers.get('set-cookie')?.split(';')[0];
+  const lastCode = () => mails.at(-1).text.match(/Code: (\d{6})/)[1];
+  const lastInvite = () => mails.at(-1).text.match(/admin#invite=([\w-]+)/)[1];
+  const login = async (email, password) => {
+    const res = await call('/api/admin/login', { method: 'POST', body: { email, password } });
+    return { status: res.status, cookie: cookieOf(res), body: await res.json() };
+  };
+  async function onboard(email, role, permissions) {
+    const res = await call('/api/admin/team/invites', { method: 'POST', cookie: boss, body: { email, role, permissions } });
+    assert.equal(res.status, 201, `invite ${email}`);
+    const token = lastInvite();
+    assert.equal((await call('/api/admin/invite/accept', { method: 'POST', body: { token, password: 'member password 1' } })).status, 200);
+    const done = await call('/api/admin/invite/verify', { method: 'POST', body: { token, code: lastCode() } });
+    assert.equal(done.status, 200);
+    return { cookie: cookieOf(done), id: db.tables.admin_users.find((u) => u.email === email).id, token };
+  }
 
+  // Page and setup.
   const page = await call('/admin');
   assert.equal(page.status, 200);
   assert.match(page.headers.get('x-robots-tag'), /noindex/);
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
-  assert.equal((await call('/api/admin/requests')).status, 401);
-  assert.equal((await call('/api/admin/login', { method: 'POST', body: { password: 'nope' } })).status, 401);
+  assert.equal((await createAdminHandler({ env: {}, db: null })(new Request(`${site}/api/admin/me`))).status, 503);
+
+  // Superadmin sign-in.
+  assert.equal((await call('/api/admin/me')).status, 401);
+  assert.equal((await login('boss@example.test', 'nope')).status, 401);
   assert.equal(
-    (await call('/api/admin/login', { method: 'POST', body: { password: 'correct horse battery' }, from: 'https://evil.test' })).status,
+    (await call('/api/admin/login', { method: 'POST', body: { email: 'boss@example.test', password: 'boss password 123' }, from: 'https://evil.test' })).status,
     403,
   );
-  const login = await call('/api/admin/login', { method: 'POST', body: { password: 'correct horse battery' } });
-  assert.equal(login.status, 200);
-  const setCookie = login.headers.get('set-cookie');
-  assert.match(setCookie, /HttpOnly; SameSite=Strict; Secure/);
-  const cookie = setCookie.split(';')[0];
+  const bossLogin = await login(' BOSS@example.test ', 'boss password 123');
+  assert.equal(bossLogin.status, 200);
+  const boss = bossLogin.cookie;
+  const bossMe = await (await call('/api/admin/me', { cookie: boss })).json();
+  assert.equal(bossMe.role, 'superadmin');
+  assert.deepEqual(bossMe.permissions, ['requests.view', 'requests.edit', 'requests.delete', 'team.manage']);
+  const bossId = db.tables.admin_users[0].id;
+  assert.equal(db.tables.admin_sessions[0].token_hash.length, 64, 'Only a hash of the session token is stored');
 
-  const list = await (await call('/api/admin/requests', { cookie })).json();
-  assert.equal(list.rows.length, 1);
-  assert.equal(list.rows[0].service_name, 'Windshield Replacement');
-  assert.match(list.rows[0].request_type_label, /Urgent/);
+  // Invite flow with an email code.
+  const inviteRes = await call('/api/admin/team/invites', { method: 'POST', cookie: boss, body: { email: 'Viewer@example.test', role: 'viewer' } });
+  assert.equal(inviteRes.status, 201);
+  assert.equal((await inviteRes.json()).emailed, true);
+  assert.equal(mails.at(-1).to, 'viewer@example.test');
+  const token = lastInvite();
+  assert.ok(!JSON.stringify(db.tables.admin_invites).includes(token), 'Invite token is stored hashed');
+  assert.equal((await (await call('/api/admin/invite/check', { method: 'POST', body: { token } })).json()).email, 'viewer@example.test');
+  assert.equal((await call('/api/admin/invite/check', { method: 'POST', body: { token: 'forged' } })).status, 400);
+  assert.equal((await call('/api/admin/invite/accept', { method: 'POST', body: { token, password: 'short' } })).status, 400);
+  assert.equal((await call('/api/admin/invite/accept', { method: 'POST', body: { token, password: 'viewer password 1' } })).status, 200);
+  const code = lastCode();
+  assert.ok(!JSON.stringify(db.tables.admin_otps).includes(`"${code}"`), 'Codes are stored hashed');
+  const wrongCode = code === '000000' ? '111111' : '000000';
+  assert.equal((await call('/api/admin/invite/verify', { method: 'POST', body: { token, code: wrongCode } })).status, 400);
+  assert.equal(db.tables.admin_otps.at(-1).attempts, 1);
+  const verified = await call('/api/admin/invite/verify', { method: 'POST', body: { token, code } });
+  assert.equal(verified.status, 200);
+  const viewer = cookieOf(verified);
+  const viewerId = db.tables.admin_users.find((u) => u.email === 'viewer@example.test').id;
+  assert.equal((await call('/api/admin/invite/verify', { method: 'POST', body: { token, code } })).status, 400, 'Invite links work once');
+  assert.equal((await login('viewer@example.test', 'viewer password 1')).status, 200);
 
-  const id = db.rows[0].id;
-  const patch = (body, from) => call(`/api/admin/requests/${id}`, { method: 'PATCH', body, cookie, from });
-  assert.equal((await patch({ status: 'booked', notes: 'Tue 9am' })).status, 200);
+  // Viewer permissions.
+  assert.equal((await call('/api/admin/requests', { cookie: viewer })).status, 200);
+  assert.equal((await call(`/api/admin/requests/${requestId}`, { method: 'PATCH', cookie: viewer, body: { status: 'booked' } })).status, 403);
+  assert.equal((await call(`/api/admin/requests/${requestId}`, { method: 'DELETE', cookie: viewer })).status, 403);
+  assert.equal((await call('/api/admin/team', { cookie: viewer })).status, 403);
+
+  // Superadmin changes roles; custom permissions take effect at once.
+  assert.equal((await call(`/api/admin/team/users/${viewerId}`, { method: 'PATCH', cookie: boss, body: { role: 'editor' } })).status, 200);
+  assert.equal((await call(`/api/admin/requests/${requestId}`, { method: 'PATCH', cookie: viewer, body: { status: 'booked', notes: 'Tue' } })).status, 200);
   assert.equal(db.rows[0].status, 'booked');
-  assert.equal(db.rows[0].notes, 'Tue 9am');
-  assert.equal((await patch({ status: 'deleted' })).status, 400);
-  assert.equal((await patch({ status: 'closed' }, 'https://evil.test')).status, 403);
-  assert.equal((await call('/api/admin/requests/not-a-uuid', { method: 'PATCH', body: { status: 'new' }, cookie })).status, 400);
-  assert.equal((await call('/api/admin/requests', { cookie: 'tmi_admin=9999999999999.forged' })).status, 401);
+  assert.equal((await call(`/api/admin/team/users/${viewerId}`, { method: 'PATCH', cookie: boss, body: { role: 'custom', permissions: ['requests.view', 'requests.delete', 'bogus'] } })).status, 200);
+  assert.deepEqual(db.tables.admin_users.find((u) => u.id === viewerId).permissions, ['requests.view', 'requests.delete']);
+  assert.equal((await call(`/api/admin/requests/${requestId}`, { method: 'PATCH', cookie: viewer, body: { status: 'new' } })).status, 403);
+  assert.equal((await call('/api/admin/team/users/' + bossId, { method: 'PATCH', cookie: boss, body: { active: false } })).status, 403, 'Superadmin cannot be changed');
+  assert.equal((await call('/api/admin/team/invites', { method: 'POST', cookie: boss, body: { email: 'x@example.test', role: 'superadmin' } })).status, 400);
+  assert.equal((await call('/api/admin/team/invites', { method: 'POST', cookie: boss, body: { email: 'boss@example.test', role: 'viewer' } })).status, 409);
 
-  const expired = createAdminHandler({ env: { ADMIN_PASSWORD_HASH: hash }, db, now: () => Date.now() + 13 * 3600 * 1000 });
-  assert.equal((await expired(new Request(`${site}/api/admin/requests`, { headers: { cookie } }))).status, 401, 'Sessions expire after 12 hours');
+  // Managers can invite, but cannot change themselves, the superadmin or other managers.
+  const managerA = await onboard('manager-a@example.test', 'manager');
+  const managerB = await onboard('manager-b@example.test', 'manager');
+  assert.equal((await call('/api/admin/team', { cookie: managerA.cookie })).status, 200);
+  assert.equal((await call(`/api/admin/team/users/${managerA.id}`, { method: 'PATCH', cookie: managerA.cookie, body: { active: false } })).status, 403);
+  assert.equal((await call(`/api/admin/team/users/${managerB.id}`, { method: 'PATCH', cookie: managerA.cookie, body: { active: false } })).status, 403);
+  assert.equal((await call(`/api/admin/team/users/${bossId}`, { method: 'PATCH', cookie: managerA.cookie, body: { active: false } })).status, 403);
+  const editor = await onboard('editor@example.test', 'editor');
+  assert.equal((await call('/api/admin/team/invites', { method: 'POST', cookie: editor.cookie, body: { email: 'y@example.test', role: 'viewer' } })).status, 403);
+  assert.equal((await call(`/api/admin/team/users/${editor.id}`, { method: 'PATCH', cookie: managerA.cookie, body: { role: 'viewer' } })).status, 200);
 
-  const unset = createAdminHandler({ env: {}, db: null });
-  assert.equal((await unset(new Request(`${site}/api/admin/requests`))).status, 503);
+  // Deactivation signs the account out immediately and blocks sign-in.
+  assert.equal((await call(`/api/admin/team/users/${viewerId}`, { method: 'PATCH', cookie: boss, body: { active: false } })).status, 200);
+  assert.equal((await call('/api/admin/requests', { cookie: viewer })).status, 401);
+  assert.equal((await login('viewer@example.test', 'viewer password 1')).status, 403);
+  assert.equal((await call(`/api/admin/team/users/${viewerId}`, { method: 'PATCH', cookie: boss, body: { active: true } })).status, 200);
+  assert.equal((await login('viewer@example.test', 'viewer password 1')).status, 200);
 
-  const limitedAdmin = createAdminHandler({ env: { ADMIN_PASSWORD_HASH: hash }, db: fakeDb() });
+  // Delete permission.
+  assert.equal((await call(`/api/admin/requests/${requestId}`, { method: 'DELETE', cookie: boss })).status, 200);
+  assert.equal(db.rows.length, 0);
+
+  // Forgot password: same answer for unknown emails; reset signs out old sessions.
+  const mailCount = mails.length;
+  assert.equal((await call('/api/admin/password/forgot', { method: 'POST', body: { email: 'nobody@example.test' } })).status, 200);
+  assert.equal(mails.length, mailCount, 'No email for unknown accounts');
+  assert.equal((await call('/api/admin/password/forgot', { method: 'POST', body: { email: 'boss@example.test' } })).status, 200);
+  assert.equal(mails.length, mailCount, 'Superadmin password is reset in Netlify, not by email');
+  assert.equal((await call('/api/admin/password/forgot', { method: 'POST', body: { email: 'editor@example.test' } })).status, 200);
+  assert.equal((await call('/api/admin/password/reset', { method: 'POST', body: { email: 'editor@example.test', code: lastCode(), password: 'brand new password' } })).status, 200);
+  assert.equal((await call('/api/admin/me', { cookie: editor.cookie })).status, 401, 'Reset signs out old sessions');
+  assert.equal((await login('editor@example.test', 'member password 1')).status, 401);
+  assert.equal((await login('editor@example.test', 'brand new password')).status, 200);
+
+  // Codes lock after five wrong tries.
+  await call('/api/admin/password/forgot', { method: 'POST', body: { email: 'manager-a@example.test' } });
+  const lockedCode = lastCode();
+  const other = lockedCode === '000000' ? '111111' : '000000';
+  for (let i = 0; i < 5; i++)
+    await call('/api/admin/password/reset', { method: 'POST', body: { email: 'manager-a@example.test', code: other, password: 'another password 1' } });
+  assert.equal((await call('/api/admin/password/reset', { method: 'POST', body: { email: 'manager-a@example.test', code: lockedCode, password: 'another password 1' } })).status, 400);
+
+  // Sign-in guessing is limited per IP.
   let status;
   for (let i = 0; i < 11; i++)
-    status = (await limitedAdmin(
-      new Request(`${site}/api/admin/login`, { method: 'POST', headers: { Origin: site }, body: '{"password":"x"}' }),
-      '5.6.7.8',
-    )).status;
-  assert.equal(status, 429, 'Password guessing is rate limited');
+    status = (await call('/api/admin/login', { method: 'POST', body: { email: `g${i}@example.test`, password: 'x' }, ip: '9.9.9.9' })).status;
+  assert.equal(status, 429);
+
+  // Sessions expire after 12 hours; logout ends a session.
+  time += 13 * 3600 * 1000;
+  assert.equal((await call('/api/admin/me', { cookie: boss })).status, 401);
+  time -= 13 * 3600 * 1000;
+  assert.equal((await call('/api/admin/logout', { method: 'POST', cookie: managerB.cookie })).status, 200);
+  assert.equal((await call('/api/admin/me', { cookie: managerB.cookie })).status, 401);
+
+  // Without a working mailer the inviter gets the link to send another way.
+  const noMail = createAdminHandler({ env, db, now: () => time, sendMail: null });
+  const res = await noMail(
+    new Request(`${site}/api/admin/team/invites`, {
+      method: 'POST',
+      headers: { Origin: site, 'Content-Type': 'application/json', cookie: (await login('boss@example.test', 'boss password 123')).cookie },
+      body: JSON.stringify({ email: 'late@example.test', role: 'viewer' }),
+    }),
+  );
+  const noMailBody = await res.json();
+  assert.equal(res.status, 201);
+  assert.equal(noMailBody.emailed, false);
+  assert.match(noMailBody.link, /\/admin#invite=/);
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client and admin.');
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles and resets.');

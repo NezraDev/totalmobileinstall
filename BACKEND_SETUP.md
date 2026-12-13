@@ -7,7 +7,7 @@ Everything is optional at runtime: if the Supabase variables are missing, the fo
 ## 1. Create the database (free, no card)
 
 1. Sign up at supabase.com with GitHub and create a project (region: US East).
-2. Open **SQL Editor → New query**, paste `supabase/schema.sql`, click **Run**.
+2. Open **SQL Editor → New query**, paste `supabase/schema.sql`, click **Run**. (Already ran an older version? Run the whole file again; it's safe to re-run.)
 3. Open **Project Settings → API** and copy the **Project URL** and the **service_role** key.
 
 Tip: create a second free project for testing and use it on the `develop` branch deploy.
@@ -30,7 +30,8 @@ In Netlify: **Site configuration → Environment variables**, scope **Functions*
 | `SUPABASE_URL` | Project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | service_role key |
 | `ACTION_TOKEN_SECRET` | from step 2 |
-| `ADMIN_PASSWORD_HASH` | from step 2 |
+| `SUPERADMIN_EMAIL` | the superadmin's email address |
+| `ADMIN_PASSWORD_HASH` | from step 2 (the superadmin's password) |
 
 For local development, put the same values in `.env.local` (gitignored).
 
@@ -39,7 +40,7 @@ For local development, put the same values in `.env.local` (gitignored).
 1. Push to `develop` and open the branch deploy.
 2. Send one test request from the form.
 3. In Supabase **Table Editor → requests**, the row is there with `email_sent = true`.
-4. Open `/admin`, sign in, change the status, and save.
+4. Open `/admin`, sign in with `SUPERADMIN_EMAIL` and your password, change the status, and save.
 
 ## How it behaves
 
@@ -47,9 +48,27 @@ For local development, put the same values in `.env.local` (gitignored).
 - **Database down?** The form falls back to email-only, and rate limits fall back to memory.
 - **Rate limits** are stored as SHA-256 hashes only (no IPs or emails). Old hits are deleted after one day.
 - **Action links** emailed before `ACTION_TOKEN_SECRET` existed keep working for their 7 days.
-- **Admin** sessions last 12 hours. Changing `ADMIN_PASSWORD_HASH` signs everyone out. Login attempts are limited to 10 per 15 minutes per IP.
+- **Admin** sessions last 12 hours and are stored server-side. Sign-in attempts are limited to 10 per 15 minutes per IP and per email.
+
+## Admin accounts (invite only)
+
+- **Superadmin:** `SUPERADMIN_EMAIL` + `ADMIN_PASSWORD_HASH`. Created automatically on first sign-in. It can't be deactivated or changed from the admin page. To change its password, make a new hash and redeploy. To hand over superadmin, change `SUPERADMIN_EMAIL`; the old superadmin account stops working.
+- **Inviting:** Team tab → enter email + role → Send invite. The person opens the link (valid 7 days), sets a password, and confirms with a 6-digit code emailed to them (valid 10 minutes, 5 tries).
+- **Email sending:** uses Gmail (`GMAIL_USER` + `GMAIL_APP_PASSWORD`) if set, otherwise Resend. If sending fails, the Team tab shows the invite link to copy and send yourself.
+- **Roles:**
+
+| Role | View requests | Edit status & notes | Delete requests | Manage team |
+|---|---|---|---|---|
+| Viewer | ✓ | | | |
+| Editor | ✓ | ✓ | | |
+| Manager | ✓ | ✓ | ✓ | ✓ |
+| Custom | pick any | | | |
+
+- **Rules:** nobody can change their own account; only the superadmin can change a manager; you can't grant permissions you don't have.
+- **Deactivate:** signs the person out immediately; reactivate any time.
+- **Forgot password:** "Forgot password?" on the sign-in screen emails a code (not for the superadmin, whose password lives in Netlify). Resetting signs out the account's other sessions.
 - **Free-tier note:** Supabase pauses a free project after about a week with no activity. Data is kept, and you resume it from the dashboard.
 
 ## Tests
 
-`npm run test:backend` (also part of `npm run check`) runs everything with fakes: no database, network or email.
+`npm run test:backend` (also part of `npm run check`) runs everything with fakes: no database, network or email. `npm run test:admin-browser` drives the admin page in Edge: sign-in, invite, email code, roles and deactivation.

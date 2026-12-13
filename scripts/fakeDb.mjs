@@ -1,0 +1,84 @@
+// In-memory stand-in for server/db.mjs, used by tests. Supports eq. and is.null filters.
+let clock = 0;
+export function fakeDb({ failInsert = false, failRate = false } = {}) {
+  const tables = {};
+  const hits = new Map();
+  const table = (name) => (tables[name] ||= []);
+  const defaults = {
+    requests: { status: 'new', email_sent: false },
+    admin_users: { role: 'viewer', permissions: [], active: true },
+    admin_invites: { revoked: false, used_at: null },
+    admin_otps: { attempts: 0, used_at: null, payload: {} },
+  };
+  const matches = (row, filters) =>
+    Object.entries(filters).every(([col, rule]) =>
+      rule === 'is.null' ? row[col] == null : String(row[col]) === rule.slice(3),
+    );
+  const db = {
+    tables,
+    hits,
+    get rows() {
+      return table('requests');
+    },
+    async select(name, filters = {}, { order, limit } = {}) {
+      let rows = table(name).filter((r) => matches(r, filters));
+      if (order) {
+        const [col, dir] = order.split('.');
+        rows = [...rows].sort((a, b) => (a[col] > b[col] ? 1 : -1) * (dir === 'desc' ? -1 : 1));
+      }
+      return structuredClone(limit ? rows.slice(0, limit) : rows);
+    },
+    async insert(name, row, { upsertOn } = {}) {
+      const existing = upsertOn && table(name).find((r) => r[upsertOn] === row[upsertOn]);
+      if (existing) return structuredClone(Object.assign(existing, row));
+      if (name === 'admin_users' && table(name).some((r) => r.email === row.email))
+        throw new Error('duplicate');
+      const n = ++clock;
+      const created = {
+        id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+        created_at: new Date(1e12 + n).toISOString(),
+        ...structuredClone(defaults[name] || {}),
+        ...structuredClone(row),
+      };
+      table(name).push(created);
+      return structuredClone(created);
+    },
+    async update(name, filters, patch) {
+      const rows = table(name).filter((r) => matches(r, filters));
+      rows.forEach((r) => Object.assign(r, structuredClone(patch)));
+      return structuredClone(rows);
+    },
+    async remove(name, filters) {
+      const removed = table(name).filter((r) => matches(r, filters));
+      tables[name] = table(name).filter((r) => !removed.includes(r));
+      return removed;
+    },
+    async insertRequest(values) {
+      if (failInsert) throw new Error('down');
+      return (
+        await db.insert('requests', {
+          request_type: values.requestType,
+          full_name: values.fullName,
+          phone: values.phone,
+          email: values.email,
+          service_id: values.serviceId,
+          vehicle: values.vehicle,
+          location: values.location,
+        })
+      ).id;
+    },
+    async updateRequest(id, patch) {
+      return (await db.update('requests', { id: `eq.${id}` }, patch))[0] || null;
+    },
+    async listRequests({ status }) {
+      const rows = await db.select('requests', status ? { status: `eq.${status}` } : {});
+      return { rows, total: rows.length };
+    },
+    async hitRate(key) {
+      if (failRate) throw new Error('down');
+      hits.set(key, (hits.get(key) || 0) + 1);
+      return hits.get(key);
+    },
+  };
+  return db;
+}

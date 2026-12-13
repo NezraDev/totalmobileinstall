@@ -37,6 +37,42 @@ export function createDb(env = process.env, request = fetch) {
   }
 
   return {
+    // Generic table helpers. Filters use PostgREST syntax, e.g. { email: 'eq.a@b.c' }.
+    async select(table, filters = {}, { order, limit } = {}) {
+      const query = { select: '*', ...filters };
+      if (order) query.order = order;
+      if (limit) query.limit = String(limit);
+      return (await call(table, { query })).data || [];
+    },
+    async insert(table, row, { upsertOn } = {}) {
+      const { data } = await call(table, {
+        method: 'POST',
+        prefer: upsertOn
+          ? 'return=representation,resolution=merge-duplicates'
+          : 'return=representation',
+        query: upsertOn ? { on_conflict: upsertOn } : {},
+        body: row,
+      });
+      return data?.[0] || null;
+    },
+    async update(table, filters, patch) {
+      const { data } = await call(table, {
+        method: 'PATCH',
+        prefer: 'return=representation',
+        query: filters,
+        body: patch,
+      });
+      return data || [];
+    },
+    async remove(table, filters) {
+      const { data } = await call(table, {
+        method: 'DELETE',
+        prefer: 'return=representation',
+        query: filters,
+      });
+      return data || [];
+    },
+
     /** Saves a validated request and returns its id. */
     async insertRequest(values) {
       const { data } = await call('requests', {

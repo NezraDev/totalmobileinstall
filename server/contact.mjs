@@ -468,7 +468,8 @@ export async function startContactServer(env = process.env) {
       });
       const response = await handle(request, req.socket.remoteAddress);
       res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(await response.text());
+      // Bytes, not text: request photos are images.
+      res.end(Buffer.from(await response.arrayBuffer()));
     } catch {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end('{"accepted":false}');

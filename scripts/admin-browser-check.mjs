@@ -92,28 +92,34 @@ try {
   await boss.waitForSelector('#agenda >> text=Casey Appointment');
   assert.match(await boss.textContent('#agenda'), /Midday/);
   assert.match(await boss.textContent('#agenda'), /Requested/);
+  // Clicking it opens the request in the side panel, staying on the Calendar.
   await boss.click('#agenda >> text=Casey Appointment');
-  await boss.waitForSelector('#list >> text=Midday (10 AM–1 PM)');
+  await boss.waitForSelector('#drawer[open] >> text=Midday (10 AM–1 PM)');
+  assert.equal(await boss.textContent('#drawer-title'), 'Casey Appointment');
+  assert.equal(await boss.isVisible('#p-calendar'), true, 'Still on the Calendar underneath');
+  for (const heading of ['Job', 'Customer', 'Status', 'Technicians']) await boss.locator(`#drawer h3:text-is("${heading}")`).waitFor();
 
   // Appointment actions in the request: confirm (emails), change time, then cancel.
   const sentBefore = mails.length;
-  await boss.click('#list button:has-text("Confirm & email")');
+  await boss.click('#drawer button:has-text("Confirm & email")');
   await boss.click('#confirm-ok');
   await boss.waitForSelector('#toasts >> text=Confirmation emailed to casey@example.test');
   assert.match(mails.at(-1).subject, /confirmed/);
-  await boss.waitForSelector('#list >> text=Confirmation emailed.');
-  await boss.click('#list button:has-text("Change time")');
+  await boss.waitForSelector('#drawer >> text=Confirmation emailed.');
+  await boss.click('#drawer button:has-text("Change time")');
   await boss.waitForSelector('#move[open]');
   await boss.selectOption('#move-window', '1300-1700');
   await boss.click('#move-ok');
   await boss.waitForSelector('#toasts >> text=New time emailed to casey@example.test');
   assert.match(mails.at(-1).text, /Afternoon \(1–5 PM\)/);
-  await boss.waitForSelector('#list >> text=Afternoon (1–5 PM)');
-  await boss.click('#list button:has-text("Cancel appointment")');
+  await boss.waitForSelector('#drawer >> text=Afternoon (1–5 PM)');
+  await boss.click('#drawer button:has-text("Cancel appointment")');
   await boss.click('#confirm-ok');
   await boss.waitForSelector('#toasts >> text=Cancellation emailed to casey@example.test');
   assert.equal(mails.length, sentBefore + 3);
   assert.equal(db.rows.find((row) => row.full_name === 'Casey Appointment').status, 'closed');
+  await boss.click('#drawer-close');
+  await boss.waitForSelector('#drawer', { state: 'hidden' });
 
   // Board: drag a card with the mouse, then use Move to.
   const boardId = await db.insertRequest({ requestType: 'quotation', fullName: 'Drew Board', phone: '5045550177', email: 'drew@example.test', serviceId: 'windshield-repair', vehicle: '2018 Ford F-150', location: 'Kenner' });
@@ -183,19 +189,29 @@ try {
   const techJob = await db.insertRequest({ requestType: 'urgent', fullName: 'Tess Tech', phone: '5045550188', email: 'tess@example.test', serviceId: 'windshield-repair', vehicle: '2017 Jeep Wrangler', location: 'Gretna' });
   await boss.click('#nav-requests');
   await boss.click(`#list article[data-id="${techJob}"] > button`);
-  await boss.click(`#list article[data-id="${techJob}"] label:has-text("Calvin Washington")`);
+  // Status saves as soon as it changes.
+  await boss.selectOption('#drawer-status', 'contacted');
+  await boss.waitForSelector('#toasts >> text=Tess Tech moved to Contacted');
+  assert.equal(db.rows.find((row) => row.id === techJob).status, 'contacted');
+  await boss.fill('#drawer textarea[aria-label^="Team notes"]', 'Prefers mornings');
+  await boss.click('#drawer button:has-text("Save notes")');
+  await boss.waitForSelector('#drawer >> text=Saved');
+  assert.equal(db.rows.find((row) => row.id === techJob).notes, 'Prefers mornings');
+  await boss.click(`#drawer label:has-text("Calvin Washington")`);
   await boss.waitForSelector('#toasts >> text=Assigned Calvin Washington to Tess Tech');
-  await boss.click(`#list article[data-id="${techJob}"] label:has-text("Kentrell Foster")`);
+  await boss.click(`#drawer label:has-text("Kentrell Foster")`);
   await boss.waitForSelector('#toasts >> text=Assigned Calvin Washington, Kentrell Foster to Tess Tech');
   assert.deepEqual(db.rows.find((row) => row.id === techJob).technician_ids, ['calvin-washington', 'kentrell-foster']);
+  await boss.keyboard.press('Escape');
+  await boss.waitForSelector('#drawer', { state: 'hidden' });
   await boss.click('#nav-board');
   await boss.waitForSelector(`#board [data-id="${techJob}"] [aria-label="Technicians: Calvin Washington, Kentrell Foster"]`);
 
   // Quotation: build the breakdown in the request and send it with a booking link.
   const quoteJob = await db.insertRequest({ requestType: 'quotation', fullName: 'Quinn Quote', phone: '5045550189', email: 'quinn@example.test', serviceId: 'windshield-replacement', vehicle: '2022 Toyota RAV4', location: 'Kenner' });
   await boss.click('#nav-requests');
-  const quoteItem = boss.locator(`#list article[data-id="${quoteJob}"]`);
-  await quoteItem.locator('> button').click();
+  await boss.click(`#list article[data-id="${quoteJob}"] > button`);
+  const quoteItem = boss.locator('#drawer');
   await quoteItem.locator('input[aria-label="Line 1 price in dollars"]').fill('389');
   await quoteItem.locator('button:has-text("+ Add line")').click();
   await quoteItem.locator('input[aria-label="Line 2 description"]').fill('ADAS calibration');
@@ -207,7 +223,8 @@ try {
   assert.match(mails.at(-1).text, /Windshield Replacement: \$389\.00/);
   assert.match(mails.at(-1).text, /book-appointment\?t=/);
   assert.equal(db.rows.find((row) => row.id === quoteJob).status, 'contacted');
-  await boss.locator(`#list article[data-id="${quoteJob}"] button:has-text("Update & resend")`).waitFor();
+  await boss.locator('#drawer button:has-text("Update & resend")').waitFor();
+  await boss.click('#drawer-close');
   await boss.click('#nav-overview');
 
   await boss.click('#tab-team');
@@ -253,7 +270,7 @@ try {
   await boss.click('#logout');
   await boss.click('#confirm-ok');
   await boss.waitForSelector('#v-login', { state: 'visible' });
-  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, board drag and drop, no Spam, top-bar calendar button, calendar, appointment confirm/move/cancel, booking schedule settings, technicians, quotations and sign-out.');
+  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, board drag and drop, no Spam, top-bar calendar button, calendar, request side panel, appointment confirm/move/cancel, booking schedule settings, technicians, quotations and sign-out.');
 } finally {
   await browser.close();
   server.close();

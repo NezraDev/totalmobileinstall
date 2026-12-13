@@ -462,6 +462,11 @@ ${label('Confirm new password', `<input class="${C.input}" id="pw-confirm" type=
 </main>
 </div>
 
+<dialog id="drawer" class="m-0 ml-auto h-dvh max-h-dvh w-[min(860px,100vw)] max-w-none overflow-hidden border-0 border-l border-line bg-canvas p-0 text-ink shadow-pop backdrop:bg-night/45 open:flex open:flex-col open:animate-slide motion-reduce:open:animate-none" aria-labelledby="drawer-title">
+<header class="shrink-0 border-b border-line bg-white px-5 pt-4 pb-4 sm:px-6" id="drawer-head"></header>
+<div class="min-h-0 flex-1 overflow-y-auto" id="drawer-body"></div>
+</dialog>
+
 <dialog id="confirm" class="m-auto w-[min(440px,calc(100vw-2rem))] rounded-2xl border border-line bg-white p-0 text-ink shadow-pop backdrop:bg-night/55 backdrop:backdrop-blur-[3px] open:animate-pop motion-reduce:open:animate-none" aria-labelledby="confirm-title" aria-describedby="confirm-text">
 <form method="dialog" class="p-6">
 <div class="grid size-11 place-items-center rounded-full" id="confirm-icon"></div>
@@ -633,7 +638,6 @@ function loadStats(){
     if(current==='overview')renderOverview();
   });
 }
-function openRequest(r){open={};open[r.id]=true;go('requests',r.status)}
 function startRefresh(){stopRefresh();if(prefs.refresh)refreshTimer=setInterval(function(){if(!document.hidden)loadStats()},60000)}
 function stopRefresh(){clearInterval(refreshTimer);refreshTimer=null}
 
@@ -663,61 +667,125 @@ function renderOverview(){
 // ---- requests ----
 function shortType(r){return (r.request_type_label||'').replace(/^Request a Service:\\s*/,'').replace(/^Request an?\\s*/,'')}
 function fact(label,value){if(!value)return null;return el('div',{},[el('dt',{class:C.dt,text:label}),el('dd',{class:C.dd},[value])])}
+// A row in the requests list. Clicking it opens the request in the side panel.
 function requestItem(r){
-  var isOpen=!!open[r.id];
   var item=el('article',{class:'border-b border-line last:border-b-0','data-id':r.id});
-  var row=el('button',{class:C.rqRow+(isOpen?' '+C.rqOpen:''),type:'button','aria-expanded':String(isOpen)},[
+  var row=el('button',{class:C.rqRow+(drawerR&&drawerR.id===r.id?' '+C.rqOpen:''),type:'button','aria-haspopup':'dialog'},[
     el('span',{class:C.cStatus},[pill(r.status,label(r.status))]),
     el('span',{class:C.cName},[el('span',{class:C.main,text:r.full_name}),el('span',{class:C.sub+(r.request_type==='urgent'?' font-semibold text-signal!':''),text:shortType(r)})]),
     el('span',{class:C.cWide},[el('span',{class:C.main,text:r.service_name}),el('span',{class:C.sub,text:r.vehicle})]),
     el('span',{class:C.cWide},[el('span',{class:C.sub,text:r.location})]),
     el('span',{class:C.cTime},[el('span',{class:C.sub,text:fmt(r.created_at)})]),
-    el('span',{class:C.chev+(isOpen?' rotate-180':''),html:ICON.chev})]);
-  row.onclick=function(){open[r.id]=!open[r.id];var fresh=requestItem(r);item.replaceWith(fresh);fresh.querySelector('button').focus()};
+    el('span',{class:C.chev+' -rotate-90',html:ICON.chev})]);
+  row.onclick=function(){openRequest(r)};
   item.appendChild(row);
-  if(!isOpen)return item;
-  var flags=el('div',{class:'mt-3 flex flex-wrap gap-1.5'});
-  if(r.action_clicked)flags.appendChild(el('span',{class:C.flag,text:'Customer clicked '+r.action_clicked+' in their email'}));
-  if(!r.email_sent)flags.appendChild(el('span',{class:C.flag,text:'Team email was not sent'}));
-  var info=el('div',{},[
-    el('dl',{class:C.facts},[
-      fact('Phone',el('a',{class:C.contact,href:'tel:'+r.phone,html:ICON.phone},[r.phone])),
-      fact('Email',el('a',{class:C.contact,href:'mailto:'+r.email,html:ICON.mail},[r.email])),
-      fact('Request type',r.request_type_label),
-      fact('Service',r.service_name),
-      fact('Vehicle',r.vehicle),
-      fact('Location',r.location),
-      fact('Preferred date',r.preferred_date?fmt(r.preferred_date+'T12:00:00Z',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'})+(r.window_label?', '+r.window_label:''):''),
-      fact('Heard about us',HEARD[r.heard_from]?HEARD[r.heard_from]+(r.heard_from_detail?': '+r.heard_from_detail:''):''),
-      fact('Received',fmt(r.created_at,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))]),
-    flags.children.length?flags:null,
-    r.message?el('p',{class:C.message,text:r.message}):null]);
-  var editor=el('div',{class:'flex flex-col gap-3'});var status=el('span',{class:C.saved,role:'status'});
-  var actions=el('div',{class:'flex flex-wrap items-center gap-2'});
-  if(can('requests.edit')){
-    var select=el('select',{class:C.select,'aria-label':'Status for '+r.full_name});
-    STATUSES.concat(STATUSES.indexOf(r.status)<0?[r.status]:[]).forEach(function(s){var o=el('option',{value:s,text:label(s)});if(s===r.status)o.selected=true;select.appendChild(o)});
-    var notes=el('textarea',{class:C.textarea,'aria-label':'Team notes for '+r.full_name,maxlength:'2000',placeholder:'Team notes, e.g. called, booked for Tuesday 9am'});notes.value=r.notes||'';
-    var save=el('button',{class:C.primary,type:'button',text:'Save changes'});
-    save.onclick=function(){busy(save,true);say(status,'','Saving…');api('/api/admin/requests/'+r.id,'PATCH',{status:select.value,notes:notes.value}).then(function(b){busy(save,false);if(b.status===401)return start();if(b.row){Object.assign(r,b.row);toast('Saved changes for '+r.full_name+emailNote(b.emailed,'confirmation',r.email),b.emailed==='failed');var fresh=requestItem(r);item.replaceWith(fresh);loadStats()}else say(status,'bad',b.error||'Could not save')})};
-    var box=apptBox(r);if(box)editor.appendChild(box);
-    var qb=quoteBox(r);if(qb)editor.appendChild(qb);
-    editor.appendChild(techPicker(r,function(){var node=document.querySelector('article[data-id="'+r.id+'"]');if(node)node.replaceWith(requestItem(r))}));
-    editor.appendChild(el('h3',{class:'text-sm font-semibold',text:'Update'}));
-    editor.appendChild(el('label',{class:'block'},[el('span',{class:C.label,text:'Status'}),selectBox(select)]));
-    editor.appendChild(el('label',{class:'block'},[el('span',{class:C.label,text:'Team notes'}),notes]));
-    actions.appendChild(save);
-  }else if(r.notes){editor.appendChild(el('h3',{class:'text-sm font-semibold',text:'Team notes'}));editor.appendChild(el('p',{class:C.message+' mt-0!',text:r.notes}))}
-  if(can('requests.delete')){
-    var del=el('button',{class:C.dangerSoft,type:'button',text:'Delete request'});
-    del.onclick=function(){confirmBox({title:'Delete this request?',text:'The request from '+r.full_name+' will be removed for everyone. This cannot be undone.',ok:'Delete request',danger:true}).then(function(yes){if(!yes)return;busy(del,true);api('/api/admin/requests/'+r.id,'DELETE').then(function(b){busy(del,false);if(b.ok){delete open[r.id];toast('Request deleted');loadRequests();loadStats()}else say(status,'bad',b.error||'Could not delete')})})};
-    actions.appendChild(del);
-  }
-  if(actions.children.length)editor.appendChild(actions);
-  editor.appendChild(status);
-  item.appendChild(el('div',{class:C.detail},[info,editor]));
   return item;
 }
+
+// ---- request side panel ----
+var drawerR=null,drawerFrom=null;
+function openRequest(r){
+  if(!$('drawer').open){drawerFrom=document.activeElement;document.documentElement.style.overflow='hidden'}
+  drawerR=r;renderDrawer();
+  $$('#list article').forEach(function(a){a.firstChild.classList.toggle(C.rqOpen,a.getAttribute('data-id')===r.id)});
+  if(!$('drawer').open)$('drawer').showModal();
+  $('drawer-body').scrollTop=0;
+}
+function closeDrawer(){if($('drawer').open)$('drawer').close()}
+$('drawer').addEventListener('close',function(){drawerR=null;document.documentElement.style.overflow='';$$('#list button').forEach(function(n){n.classList.remove(C.rqOpen)});if(drawerFrom&&drawerFrom.isConnected)drawerFrom.focus()});
+$('drawer').addEventListener('click',function(e){if(e.target===$('drawer'))closeDrawer()});
+// After a change: redraw the panel and whatever page is underneath.
+function redraw(r){
+  if(drawerR&&drawerR.id===r.id)renderDrawer();
+  loadStats();
+  if(current==='requests')loadRequests();else if(current==='board')loadBoard();else if(current==='calendar')loadCalendar();
+}
+function sec(title,kids,extra){return el('section',{class:'rounded-xl border border-line bg-white p-4 sm:p-5'+(extra?' '+extra:'')},[el('h3',{class:'mb-3 text-xs font-semibold tracking-[0.08em] text-muted uppercase',text:title})].concat(kids))}
+// Changing status sometimes needs a word first (emails the customer, or frees a booked time).
+function statusAsk(r,to){
+  var slot=slotOf(r),holding=function(s){return HOLDING.indexOf(s)>=0};
+  if(to==='booked'&&slot&&r.confirmed_slot!==slot)return {title:'Confirm '+r.full_name+'’s appointment?',text:'Marks it Booked and emails '+r.email+' the confirmation for '+whenText(r)+'.',ok:'Confirm & email'};
+  if(slot&&holding(r.status)&&!holding(to))return {title:'Move to '+label(to)+'?',text:'This frees '+whenText(r)+' for other customers. '+r.full_name+' is not emailed; to tell them, use Cancel appointment instead.',ok:'Move to '+label(to)};
+  return null;
+}
+function renderDrawer(){
+  var r=drawerR,edit=can('requests.edit');if(!r)return;
+  // Header: who, what, and the two ways to reach them.
+  var head=$('drawer-head');head.textContent='';
+  var close=el('button',{type:'button',class:'grid size-10 shrink-0 cursor-pointer place-items-center rounded-full text-ink-2 transition-colors hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-royal/30','aria-label':'Close',html:ICON.close,id:'drawer-close'});
+  close.onclick=closeDrawer;
+  var typeText=r.request_type==='urgent'?'Urgent':r.request_type==='quotation'?'Quotation':r.request_type==='appointment'?'Appointment':shortType(r);
+  head.appendChild(el('div',{class:'flex items-start gap-3'},[
+    el('div',{class:'min-w-0 flex-1'},[
+      el('div',{class:'flex flex-wrap items-center gap-2'},[pill(r.status,label(r.status)),r.request_type==='urgent'?el('span',{class:C.flag,text:'Urgent'}):el('span',{class:'inline-flex h-6 items-center rounded-full bg-[#eef1ff] px-2.5 text-xs font-semibold text-navy',text:typeText})]),
+      el('h2',{class:'mt-2 truncate font-display text-xl font-semibold',id:'drawer-title',text:r.full_name}),
+      el('p',{class:'mt-0.5 text-[13px] text-muted',text:r.service_name+' · Received '+fmt(r.created_at,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' ('+ago(r.created_at)+')'})]),
+    close]));
+  head.appendChild(el('div',{class:'mt-3 flex flex-wrap gap-2'},[
+    el('a',{class:C.secondary+' '+C.small,href:'tel:'+r.phone,html:ICON.phone},[' Call '+r.phone]),
+    el('a',{class:C.secondary+' '+C.small,href:'mailto:'+r.email,html:ICON.mail},[' Email'])]));
+
+  // Body: main column (the work) and a narrow side column (status, people, delete).
+  var body=$('drawer-body');body.textContent='';
+  var main=el('div',{class:'flex min-w-0 flex-col gap-4'}),side=el('div',{class:'flex min-w-0 flex-col gap-4'});
+  body.appendChild(el('div',{class:'grid gap-4 p-4 sm:p-6 md:grid-cols-[minmax(0,1fr)_250px]'},[main,side]));
+
+  var flags=[];
+  if(r.action_clicked)flags.push(el('span',{class:C.flag,text:'Customer clicked '+r.action_clicked+' in their email'}));
+  if(!r.email_sent)flags.push(el('span',{class:C.flag,text:'Team email was not sent'}));
+  if(flags.length)main.appendChild(el('div',{class:'flex flex-wrap gap-1.5'},flags));
+
+  // Next step: the appointment or the quote, whichever applies.
+  var ap=apptBox(r),qb=quoteBox(r);
+  if(ap)main.appendChild(ap);
+  if(qb)main.appendChild(qb);
+
+  var showTime=r.preferred_date&&!ap;
+  main.appendChild(sec('Job',[el('dl',{class:C.facts},[
+    fact('Service',r.service_name),
+    fact('Vehicle',r.vehicle),
+    fact('Location',el('a',{class:C.contact,href:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(r.location),target:'_blank',rel:'noopener'},[r.location])),
+    fact('Request type',r.request_type_label),
+    showTime?fact('Requested time',whenText(r)):null])]));
+  main.appendChild(sec('Customer',[el('dl',{class:C.facts},[
+    fact('Phone',el('a',{class:C.contact,href:'tel:'+r.phone},[r.phone])),
+    fact('Email',el('a',{class:C.contact,href:'mailto:'+r.email},[r.email])),
+    fact('Heard about us',HEARD[r.heard_from]?HEARD[r.heard_from]+(r.heard_from_detail?': '+r.heard_from_detail:''):'Not answered')])]));
+  if(r.message)main.appendChild(sec('Message from the customer',[el('p',{class:'max-w-[70ch] whitespace-pre-wrap text-[15px] leading-relaxed',text:r.message})]));
+
+  // Team notes, saved on their own.
+  if(edit){
+    var notes=el('textarea',{class:C.textarea,'aria-label':'Team notes for '+r.full_name,maxlength:'2000',placeholder:'e.g. Called Tuesday, customer prefers mornings'});notes.value=r.notes||'';
+    var nStatus=el('span',{class:C.saved,role:'status'});
+    var nSave=el('button',{type:'button',class:C.secondary+' '+C.small,text:'Save notes'});
+    nSave.onclick=function(){busy(nSave,true);say(nStatus,'','Saving…');api('/api/admin/requests/'+r.id,'PATCH',{notes:notes.value}).then(function(b){busy(nSave,false);if(b.status===401)return start();if(b.row){r.notes=b.row.notes;say(nStatus,'ok','Saved')}else say(nStatus,'bad',b.error||'Could not save')})};
+    notes.oninput=function(){say(nStatus,'',notes.value!==(r.notes||'')?'Not saved yet':'')};
+    main.appendChild(sec('Team notes',[notes,el('div',{class:'mt-2 flex items-center gap-3'},[nSave,nStatus])]));
+  }else if(r.notes)main.appendChild(sec('Team notes',[el('p',{class:'whitespace-pre-wrap text-[15px]',text:r.notes})]));
+
+  // Side: status (saves straight away), technicians, delete.
+  if(edit){
+    var select=el('select',{class:C.select,'aria-label':'Status for '+r.full_name,id:'drawer-status'});
+    STATUSES.concat(STATUSES.indexOf(r.status)<0?[r.status]:[]).forEach(function(s){var o=el('option',{value:s,text:label(s)});if(s===r.status)o.selected=true;select.appendChild(o)});
+    var sStatus=el('span',{class:C.saved+' mt-1.5 block',role:'status'});
+    select.onchange=function(){var to=select.value,ask=statusAsk(r,to);
+      (ask?confirmBox(ask):Promise.resolve(true)).then(function(yes){
+        if(!yes){select.value=r.status;return}
+        select.disabled=true;say(sStatus,'','Saving…');
+        api('/api/admin/requests/'+r.id,'PATCH',{status:to}).then(function(b){select.disabled=false;
+          if(b.status===401)return start();
+          if(!b.row){select.value=r.status;say(sStatus,'bad',b.error||'Could not save');return}
+          Object.assign(r,b.row);toast(r.full_name+' moved to '+label(r.status)+emailNote(b.emailed,'confirmation',r.email),b.emailed==='failed');redraw(r)})})};
+    side.appendChild(sec('Status',[selectBox(select),sStatus,el('p',{class:'mt-2 text-xs text-muted',text:'Saves as soon as you change it.'})]));
+  }else side.appendChild(sec('Status',[pill(r.status,label(r.status))]));
+  side.appendChild(sec('Technicians',[techPicker(r,function(){redraw(r)})]));
+  if(can('requests.delete')){
+    var del=el('button',{class:C.dangerSoft+' '+C.small+' w-full',type:'button',text:'Delete request'});
+    del.onclick=function(){confirmBox({title:'Delete this request?',text:'The request from '+r.full_name+' will be removed for everyone. This cannot be undone.',ok:'Delete request',danger:true}).then(function(yes){if(!yes)return;busy(del,true);api('/api/admin/requests/'+r.id,'DELETE').then(function(b){busy(del,false);if(b.ok){toast('Request deleted');closeDrawer();redraw(r)}else toast(b.error||'Could not delete',true)})})};
+    side.appendChild(el('div',{class:'mt-auto border-t border-line pt-4'},[del]));
+  }
+}
+
 function skeleton(){var list=$('list');list.textContent='';for(var i=0;i<4;i++)list.appendChild(el('div',{class:C.skel,'aria-hidden':'true'},[1,2,3,4,5].map(function(){return el('span',{class:C.skelBar})})))}
 function loadRequests(){
   $('app-error').textContent='';
@@ -817,7 +885,7 @@ function afterAppt(r,b,message,what){
   if(!b.row){toast(b.error||'Could not save',true);return false}
   Object.assign(r,b.row);toast(message+emailNote(b.emailed,what,r.email),b.emailed==='failed');
   // Update the open request where it is, so it doesn't vanish from a filtered list.
-  loadStats();if(current==='calendar')loadCalendar();else{var node=document.querySelector('article[data-id="'+r.id+'"]');if(node)node.replaceWith(requestItem(r));else loadRequests()}return true;
+  redraw(r);return true;
 }
 function apptBox(r){
   if(!slotOf(r)||HOLDING.indexOf(r.status)<0)return null;
@@ -904,7 +972,7 @@ function quoteBox(r){
         if(b.status===401)return start();
         if(!b.row){err.textContent=(b.errors||[b.error||'Could not send the quote.']).join(' ');return}
         Object.assign(r,b.row);toast('Quote '+(b.emailed==='sent'?'emailed to '+r.email:b.emailed==='failed'?'saved, but the email could not be sent. Copy the link instead':'saved. Email is not set up; copy the link instead'),b.emailed!=='sent');
-        loadStats();var node=document.querySelector('article[data-id="'+r.id+'"]');if(node)node.replaceWith(requestItem(r))})})};
+        redraw(r)})})};
   var buttons=el('div',{class:'mt-3 flex flex-wrap gap-2'},[send]);
   if(r.quote_link){var cp=el('button',{type:'button',class:C.secondary+' '+C.small,text:'Copy booking link'});cp.onclick=function(){(navigator.clipboard?navigator.clipboard.writeText(r.quote_link):Promise.reject()).then(function(){toast('Booking link copied')},function(){window.prompt('Copy the booking link:',r.quote_link)})};buttons.appendChild(cp)}
   wrap.appendChild(list);
@@ -922,7 +990,7 @@ function techAvatars(r){
   return el('span',{class:'flex min-w-0 -space-x-1.5',title:names.join(', '),'aria-label':'Technicians: '+names.join(', ')},names.slice(0,3).map(function(n){return el('span',{class:'grid size-6 shrink-0 place-items-center rounded-full bg-navy text-[10px] font-bold text-white ring-2 ring-white',text:initials(n)})}).concat(names.length>3?[el('span',{class:'grid size-6 place-items-center rounded-full bg-[#e7ebff] text-[10px] font-bold text-navy ring-2 ring-white',text:'+'+(names.length-3)})]:[]));
 }
 function techPicker(r,refresh){
-  var wrap=el('fieldset',{class:'min-w-0'},[el('legend',{class:'text-sm font-semibold',text:'Technicians'}),el('p',{class:'mt-0.5 text-[13px] text-muted',text:'One or several. Saved as soon as you tick a name.'})]);
+  var wrap=el('fieldset',{class:'min-w-0'},[el('legend',{class:'sr-only',text:'Technicians for '+r.full_name}),el('p',{class:'text-xs text-muted',text:'One or several. Saves as soon as you tick a name.'})]);
   var list=el('div',{class:'mt-2.5 flex flex-wrap gap-2'});wrap.appendChild(list);
   var status=el('span',{class:C.saved+' mt-1.5 block',role:'status'});wrap.appendChild(status);
   if(!techCache){list.appendChild(el('span',{class:'text-[13px] text-muted',text:'Loading team…'}));loadTechs().then(function(){if(techCache)refresh()});return wrap}
@@ -938,7 +1006,7 @@ function techPicker(r,refresh){
         if(b.status===401)return start();
         if(!b.row){$$('input',list).forEach(function(x){x.disabled=false});cb.checked=!cb.checked;say(status,'bad',b.error||'Could not save');return}
         Object.assign(r,b.row);toast(r.technician_names.length?'Assigned '+r.technician_names.join(', ')+' to '+r.full_name:'No technician on '+r.full_name+' now');
-        refresh();if(current==='calendar')loadCalendar();
+        refresh();
       })};
     list.appendChild(el('label',{class:C.schedDay+' gap-2 px-3'},[cb,el('span',{class:'grid size-6 place-items-center rounded-full bg-[#e7ebff] text-[10px] font-bold text-navy',text:initials(t.name),'aria-hidden':'true'}),el('span',{text:t.name+(t.active?'':' (removed)')})]));
   });
@@ -1044,10 +1112,7 @@ function dragEnd(e){
   var to=d.over&&d.over.getAttribute('data-col');if(to&&to!==d.r.status)moveCard(d.r,to);
 }
 function moveCard(r,to){
-  var from=r.status,slot=slotOf(r),holding=function(s){return HOLDING.indexOf(s)>=0};
-  var ask=to==='booked'&&slot?{title:'Confirm '+r.full_name+'’s appointment?',text:'Moves the card to Booked and emails '+r.email+' the confirmation for '+whenText(r)+'.',ok:'Confirm & email'}
-    :slot&&holding(from)&&!holding(to)?{title:'Move to '+COL_NAMES[to]+'?',text:'This frees '+whenText(r)+' for other customers. '+r.full_name+' is not emailed; to tell them, open the request and use Cancel appointment.',ok:'Move to '+COL_NAMES[to]}
-    :null;
+  var from=r.status,ask=statusAsk(r,to);
   (ask?confirmBox(ask):Promise.resolve(true)).then(function(yes){
     if(!yes)return;
     // Move it straight away; put it back if the server says no.

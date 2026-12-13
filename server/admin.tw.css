@@ -22,6 +22,13 @@
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --animate-rise: rise 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   --animate-pop: pop 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-slide: slide 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  @keyframes slide {
+    from {
+      opacity: 0;
+      transform: translateX(32px);
+    }
+  }
   --animate-shine: shine 1.2s linear infinite;
   @keyframes rise {
     from {

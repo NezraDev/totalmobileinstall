@@ -2893,6 +2893,19 @@ img.editorial-photo {
   display: grid;
   gap: 24px;
   max-width: 880px;
+  margin-inline: auto;
+}
+/* The "time is held" and "can't book" messages sit centred on their own. */
+.quote-card.form-success,
+.quote-card.quote-stopped {
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+  text-align: center;
+}
+.quote-card.form-success .button,
+.quote-card.quote-stopped .button {
+  display: inline-flex;
 }
 .quote-card {
   padding: 28px;

@@ -52,6 +52,15 @@ try {
   await boss.waitForSelector('#attention >> text=Jordan Customer');
   assert.match(await boss.textContent('#who'), /superadmin/);
 
+  // Refreshing keeps you signed in, on the same page, without flashing the sign-in screen.
+  await boss.click('#nav-settings');
+  await boss.reload();
+  assert.equal(await boss.isVisible('#v-login'), false, 'No sign-in screen while the session is checked');
+  await boss.waitForSelector('#v-app:not([hidden])');
+  assert.equal(await boss.textContent('#page-title'), 'Settings');
+  assert.equal(await boss.isVisible('#v-login'), false);
+  await boss.click('#nav-overview');
+
   await boss.click('#tab-team');
   await boss.fill('#new-email', 'viewer@example.test');
   await boss.selectOption('#new-role', 'viewer');

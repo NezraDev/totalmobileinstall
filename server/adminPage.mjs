@@ -133,10 +133,9 @@ const ICON = {
   shield: svg('<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'),
 };
 
-const mark = (dark, compact = false) => `<span class="inline-flex items-center gap-2.5 leading-none">
-<span class="${dark ? 'rounded-lg bg-white px-1.5 py-1 shadow-[0_6px_18px_-8px_rgb(0_0_0/0.6)]' : ''}"><img src="/images/brand/icon-160.webp" alt="" width="52" height="27" class="block h-auto ${compact ? 'w-10' : 'w-11 sm:w-[52px]'}"></span>
-<span class="flex flex-col gap-1.5"><span class="font-display text-[13px] font-semibold tracking-[-0.01em] whitespace-nowrap ${dark ? 'text-white' : 'text-royal'}"><b class="font-bold ${dark ? 'text-[#a9b6ff]' : 'text-navy'}">TOTAL</b> MOBILE INSTALL</span><span class="text-[9px] font-semibold tracking-[0.16em] whitespace-nowrap ${dark ? 'text-[#ff9a9b]' : 'text-signal'}">AUTO GLASS REPAIR</span></span>
-</span>`;
+// The landscape logo on a white card (logo-landscape-*.webp are resized copies of logo.png).
+const logo = (size = 'w-[200px] sm:w-[240px]', pad = 'rounded-xl px-4 py-3') =>
+  `<span class="inline-flex shrink-0 bg-white shadow-[0_10px_30px_-12px_rgb(1_11_61/0.55)] ${pad}"><img src="/images/brand/logo-landscape-360.webp" srcset="/images/brand/logo-landscape-360.webp 1x, /images/brand/logo-landscape-720.webp 2x" alt="Total Mobile Install, auto glass repair" width="360" height="59" class="block h-auto ${size}"></span>`;
 
 const label = (text, control, hint = '') =>
   `<label class="mb-4 block"><span class="${C.label}">${text}</span>${control}${hint ? `<p class="mt-1.5 text-[13px] text-muted">${hint}</p>` : ''}</label>`;
@@ -153,26 +152,23 @@ const slideshow = heroSlides
       `<img src="${esc(s.srcSmall || s.src)}" srcset="${esc(s.srcSmall || s.src)} 768w, ${esc(s.src)} ${s.width || 1536}w" sizes="(min-width: 1024px) 58vw, 100vw" alt="" ${i ? 'loading="lazy"' : 'fetchpriority="high"'} decoding="async" class="${i ? C.slide : C.slideOn}">`,
   )
   .join('');
-const captions = JSON.stringify(heroSlides.map((s) => s.title || s.caption || ''));
 
 const authForm = 'w-full max-w-[400px] animate-rise motion-reduce:animate-none';
 const authTitle = 'font-display text-[28px] font-semibold tracking-[-0.02em]';
 const lede = 'mt-2 mb-8 text-muted';
 
 const body = `
-<div class="grid min-h-dvh grid-rows-[auto_1fr] bg-white lg:grid-cols-[minmax(0,1.25fr)_minmax(460px,1fr)] lg:grid-rows-none" id="auth">
+<div class="grid min-h-dvh place-items-center bg-canvas" id="boot" role="status" aria-live="polite">
+<div class="flex flex-col items-center gap-6">${logo()}<span class="size-6 animate-spin rounded-full border-2 border-line-strong border-t-navy motion-reduce:animate-none" aria-hidden="true"></span><span class="sr-only">Loading the admin</span></div>
+</div>
+<div hidden class="grid min-h-dvh grid-rows-[auto_1fr] bg-white lg:grid-cols-[minmax(0,1.25fr)_minmax(460px,1fr)] lg:grid-rows-none" id="auth">
 <section class="relative h-60 overflow-hidden bg-night text-white sm:h-80 lg:h-auto" aria-label="Our recent work">
 <div class="absolute inset-0" id="slides">${slideshow}</div>
-<div class="absolute inset-0 bg-[linear-gradient(180deg,rgb(1_11_61/0.55)_0%,rgb(1_11_61/0.15)_38%,rgb(1_11_61/0.92)_100%)]" aria-hidden="true"></div>
-<div class="absolute inset-0 bg-[radial-gradient(80%_60%_at_0%_100%,rgb(1_27_202/0.45),transparent)]" aria-hidden="true"></div>
-<div class="relative flex h-full flex-col justify-between p-6 sm:p-8 lg:p-12">
-${mark(true)}
-<div>
-<p class="hidden text-sm font-medium text-[#c7cff5] lg:block" id="slide-caption" aria-live="off"></p>
-<h1 class="mt-2 font-display text-3xl font-semibold tracking-[-0.025em] sm:text-4xl lg:max-w-[14ch] lg:text-[52px] lg:leading-[1.05]">Team admin</h1>
-<p class="mt-3 hidden max-w-[42ch] text-base text-[#d6dcfa] lg:block">Every request, every follow-up, every person on the team, in one place.</p>
-<div class="mt-6 flex gap-2" id="slide-dots" role="group" aria-label="Choose photograph"></div>
-</div>
+<div class="absolute inset-0 bg-[linear-gradient(180deg,rgb(1_11_61/0.3)_0%,transparent_30%,transparent_70%,rgb(1_11_61/0.55)_100%)]" aria-hidden="true"></div>
+<div class="relative flex h-full flex-col items-start justify-between p-6 sm:p-8 lg:p-12">
+<h1 class="sr-only">Total Mobile Install team admin</h1>
+${logo('w-[170px] sm:w-[220px] lg:w-[260px]')}
+<div class="flex gap-2" id="slide-dots" role="group" aria-label="Choose photograph"></div>
 </div>
 </section>
 <main class="flex items-start justify-center px-5 py-10 sm:px-8 lg:items-center lg:py-12">
@@ -226,7 +222,7 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 
 <div id="v-app" class="min-h-dvh lg:pl-[272px]" hidden>
 <aside id="sidebar" data-open="false" class="fixed inset-y-0 left-0 z-40 flex w-[272px] -translate-x-full flex-col bg-[linear-gradient(180deg,#010b3d_0%,#021052_100%)] text-white shadow-pop transition-transform duration-300 ease-out-expo data-[open=true]:translate-x-0 lg:translate-x-0 lg:shadow-none motion-reduce:transition-none" aria-label="Admin navigation">
-<div class="flex h-[72px] shrink-0 items-center justify-between px-5">${mark(true, true)}<button class="grid size-9 cursor-pointer place-items-center rounded-lg text-[#c7cff5] hover:bg-white/10 lg:hidden ${ring}" id="nav-close" aria-label="Close menu">${ICON.close}</button></div>
+<div class="flex h-[88px] shrink-0 items-center justify-between gap-2 px-4">${logo('w-[170px] lg:w-[208px]', 'rounded-lg px-3 py-2.5')}<button class="grid size-9 cursor-pointer place-items-center rounded-lg text-[#c7cff5] hover:bg-white/10 lg:hidden ${ring}" id="nav-close" aria-label="Close menu">${ICON.close}</button></div>
 <nav class="flex-1 overflow-y-auto px-3 pb-4">
 <p class="${sectionLabel} pt-3">Workspace</p>
 <button class="${C.navItem}" data-nav="overview" id="nav-overview">${ICON.grid}<span>Overview</span></button>
@@ -391,7 +387,7 @@ ${label('Confirm new password', `<input class="${C.input}" id="pw-confirm" type=
 
 const script = `
 (function(){
-var C=__C__,ICON=__ICON__,CAPTIONS=__CAPTIONS__;
+var C=__C__,ICON=__ICON__;
 var $=function(id){return document.getElementById(id)};
 var $$=function(sel,root){return [].slice.call((root||document).querySelectorAll(sel))};
 var LABELS={'requests.view':'View requests','requests.edit':'Edit status and notes','requests.delete':'Delete requests','team.manage':'Manage team'};
@@ -437,18 +433,18 @@ $('confirm').addEventListener('click',function(e){if(e.target===this)this.close(
   var imgs=$$('#slides img'),dots=$('slide-dots'),i=0,timer=null;
   if(!imgs.length)return;
   imgs.forEach(function(_,n){var d=el('button',{type:'button',class:C.dot,'aria-label':'Photograph '+(n+1),'aria-current':String(n===0)});d.onclick=function(){show(n);restart()};dots.appendChild(d)});
-  function show(n){imgs[i].className=C.slide;dots.children[i].setAttribute('aria-current','false');i=n;imgs[i].className=C.slideOn;dots.children[i].setAttribute('aria-current','true');$('slide-caption').textContent=CAPTIONS[i]||''}
+  function show(n){imgs[i].className=C.slide;dots.children[i].setAttribute('aria-current','false');i=n;imgs[i].className=C.slideOn;dots.children[i].setAttribute('aria-current','true')}
   function restart(){clearInterval(timer);if(!reduce)timer=setInterval(function(){if(!document.hidden&&!$('auth').hidden)show((i+1)%imgs.length)},6000)}
   show(0);restart();
 })();
 $$('[data-reveal]').forEach(function(b){b.onclick=function(){var i=$(b.getAttribute('data-reveal'));var showing=i.type==='password';i.type=showing?'text':'password';b.textContent=showing?'Hide':'Show';b.setAttribute('aria-label',showing?'Hide password':'Show password')}});
 
 // ---- views ----
-function view(name){var app=name==='app';$('auth').hidden=app;$('v-app').hidden=!app;['login','forgot','invite'].forEach(function(v){$('v-'+v).hidden=v!==name})}
+function view(name){var app=name==='app';$('boot').hidden=true;$('auth').hidden=app;$('v-app').hidden=!app;['login','forgot','invite'].forEach(function(v){$('v-'+v).hidden=v!==name})}
 function start(){
   var m=location.hash.match(/invite=([A-Za-z0-9_-]+)/);
   if(m){inviteToken=m[1];history.replaceState(null,'',location.pathname);return openInvite()}
-  api('/api/admin/me').then(function(b){if(b.status===200){me=b;enterApp()}else{stopRefresh();view('login');if(b.status===503)$('login-error').textContent=b.error;$('login-email').focus()}})
+  api('/api/admin/me').then(function(b){if(b.status===200){me=b;enterApp();return}stopRefresh();view('login');$('login-error').className=C.alert;$('login-error').textContent=b.status===401?'':(b.error||'Could not reach the server. Refresh the page to try again.');$('login-email').focus()})
 }
 function enterApp(){
   view('app');stats=null;
@@ -459,12 +455,17 @@ function enterApp(){
   $('tab-team').hidden=!can('team.manage');$('nav-admin').hidden=!can('team.manage');
   var viewing=can('requests.view');$('inbox-btn').hidden=!viewing;$('search-wrap').hidden=!viewing;
   buildStatusNav();applyPrefs();
-  go(viewing?prefs.home:'overview');
+  var m=location.hash.match(/^#(overview|requests|team|profile|settings)(?:[/]([a-z]+))?$/);
+  var page=m?m[1]:(viewing?prefs.home:'overview'),status=m&&STATUSES.indexOf(m[2])>=0?m[2]:'';
+  if(page==='team'&&!can('team.manage'))page='overview';
+  if(page==='requests'&&!viewing)page='overview';
+  go(page,status);
   loadStats();startRefresh();
 }
 function go(page,status){
   current=page;closeMenus();closeNav();
   if(page==='requests'){state.status=status||'';state.page=1}
+  history.replaceState(null,'','#'+page+(page==='requests'&&state.status?'/'+state.status:''));
   ['overview','requests','team','profile','settings'].forEach(function(p){$('p-'+p).hidden=p!==page});
   $$('[data-nav]',$('sidebar')).forEach(function(b){var on=b.getAttribute('data-nav')===page&&(page!=='requests'||(b.getAttribute('data-status')||'')===state.status);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   $('page-title').textContent=page==='requests'?(state.status?cap(state.status)+' requests':'All requests'):TITLES[page];
@@ -496,7 +497,7 @@ $('inbox-all').onclick=function(){go('requests','new')};
 $('v-login').onsubmit=function(e){e.preventDefault();var btn=this.querySelector('[type=submit]');$('login-error').className=C.alert;$('login-error').textContent='';
   if(!$('login-email').value||!$('login-password').value){$('login-error').textContent='Enter your email and password.';return}
   busy(btn,true);api('/api/admin/login','POST',{email:$('login-email').value,password:$('login-password').value}).then(function(b){busy(btn,false);if(b.ok){$('login-password').value='';start()}else{$('login-error').textContent=b.error||'Could not sign in.';$('login-password').select()}})};
-$('logout').onclick=function(){closeMenus();confirmBox({title:'Sign out?',text:'You will need your email and password to sign back in.',ok:'Sign out',danger:true}).then(function(yes){if(!yes)return;api('/api/admin/logout','POST').then(function(){me=null;open={};stopRefresh();view('login')})})};
+$('logout').onclick=function(){closeMenus();confirmBox({title:'Sign out?',text:'You will need your email and password to sign back in.',ok:'Sign out',danger:true}).then(function(yes){if(!yes)return;api('/api/admin/logout','POST').then(function(){me=null;open={};stopRefresh();history.replaceState(null,'',location.pathname);view('login')})})};
 
 // ---- forgot password ----
 $('to-forgot').onclick=function(){view('forgot');$('forgot-step1').hidden=false;$('forgot-step2').hidden=true;$('forgot-error').textContent='';$('forgot-email').value=$('login-email').value;$('forgot-email').focus()};
@@ -683,7 +684,7 @@ function renderProfile(){
   $('profile-last').textContent=me.lastLoginAt?fmt(me.lastLoginAt,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Not recorded';
   var p=$('profile-perms');p.textContent='';me.permissions.forEach(function(x){p.appendChild(el('span',{class:C.role+' '+C.roleOther+' normal-case',text:LABELS[x]}))});if(!me.permissions.length)p.textContent='No access yet';
   var sup=me.role==='superadmin';$('password-fields').hidden=sup;$('password-error').textContent='';
-  $('password-help').textContent=sup?'The superadmin password is set in Netlify (ADMIN_PASSWORD_HASH). Create a new hash with npm run admin:hash and redeploy to change it.':'Other devices are signed out when you change it.';
+  $('password-help').textContent=sup?'The superadmin password is set in Netlify (ADMIN_PASSWORD). Change it there and redeploy.':'Other devices are signed out when you change it.';
 }
 $('password-form').onsubmit=function(e){e.preventDefault();var btn=this.querySelector('[type=submit]');$('password-error').textContent='';
   if($('pw-new').value!==$('pw-confirm').value){$('password-error').textContent='The new passwords do not match.';return}
@@ -700,8 +701,7 @@ $('revoke-others').onclick=function(){var b0=this;confirmBox({title:'Sign out ot
 start();
 })();`
   .replace('__C__', JSON.stringify(C))
-  .replace('__ICON__', JSON.stringify(ICON))
-  .replace('__CAPTIONS__', captions);
+  .replace('__ICON__', JSON.stringify(ICON));
 
 export function adminPage() {
   const nonce = randomBytes(16).toString('base64');

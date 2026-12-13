@@ -136,7 +136,13 @@ export function createAdminHandler({
   sendMail = defaultMailer(env),
 } = {}) {
   const superEmail = cleanEmail(env.SUPERADMIN_EMAIL);
-  const superHash = env.ADMIN_PASSWORD_HASH || '';
+  // The superadmin password: plain ADMIN_PASSWORD (12+ characters), or a hash from npm run admin:hash.
+  const plainPassword = env.ADMIN_PASSWORD || '';
+  const superHash = plainPassword
+    ? plainPassword.length >= 12
+      ? hashAdminPassword(plainPassword)
+      : ''
+    : env.ADMIN_PASSWORD_HASH || '';
   const { limited } = createLimiter({ db, now });
 
   const json = (status, body, extra = {}) =>
@@ -427,7 +433,7 @@ export function createAdminHandler({
 
     if (path === '/api/admin/password/change' && method === 'POST') {
       if (actor.role === 'superadmin')
-        throw new HttpError(400, 'The superadmin password is set in Netlify (ADMIN_PASSWORD_HASH).');
+        throw new HttpError(400, 'The superadmin password is set in Netlify (ADMIN_PASSWORD).');
       const body = await readBody(request);
       await guard(`admin-change:${actor.id}`, 10);
       if (!verifyAdminPassword(body.current, actor.password_hash))
@@ -584,7 +590,9 @@ export function createAdminHandler({
     if (path === '/admin' && request.method === 'GET') return adminPage();
     if (!db || !superEmail || !superHash)
       return json(503, {
-        error: 'Admin is not set up yet. Add SUPERADMIN_EMAIL, ADMIN_PASSWORD_HASH and the Supabase variables.',
+        error: plainPassword && plainPassword.length < 12
+          ? 'ADMIN_PASSWORD must be at least 12 characters.'
+          : 'Admin is not set up yet. Add SUPERADMIN_EMAIL, ADMIN_PASSWORD and the Supabase variables.',
       });
     try {
       return await route(request, ip, url, path);

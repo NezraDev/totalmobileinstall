@@ -320,6 +320,19 @@ const contactRequest = (body = valid) =>
   assert.equal((await call('/api/admin/me', { cookie: deviceB })).status, 401);
   assert.equal((await call('/api/admin/me', { cookie: editorHere })).status, 200);
 
+  // A plain ADMIN_PASSWORD works instead of a hash and wins over one; a short one is refused.
+  {
+    const plainDb = fakeDb();
+    const plain = createAdminHandler({ env: { SUPERADMIN_EMAIL: 'owner@example.test', ADMIN_PASSWORD: 'plain owner password', ADMIN_PASSWORD_HASH: hash }, db: plainDb, now: () => time, sendMail: async () => {} });
+    const signIn = (handler, password) => handler(new Request(`${site}/api/admin/login`, { method: 'POST', headers: { Origin: site, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'owner@example.test', password }) }), '10.9.9.9');
+    assert.equal((await signIn(plain, 'plain owner password')).status, 200);
+    assert.equal((await signIn(plain, 'boss password 123')).status, 401, 'ADMIN_PASSWORD wins over the hash');
+    const short = createAdminHandler({ env: { SUPERADMIN_EMAIL: 'owner@example.test', ADMIN_PASSWORD: 'short' }, db: fakeDb(), now: () => time, sendMail: async () => {} });
+    const refused = await signIn(short, 'short');
+    assert.equal(refused.status, 503);
+    assert.match((await refused.json()).error, /at least 12/);
+  }
+
   // Codes lock after five wrong tries.
   await call('/api/admin/password/forgot', { method: 'POST', body: { email: 'manager-a@example.test' } });
   const lockedCode = lastCode();

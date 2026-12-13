@@ -17,8 +17,6 @@ Tip: create a second free project for testing and use it on the `develop` branch
 ```bash
 # Action link secret
 node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
-# Admin password hash (use a long password, at least 12 characters)
-npm run admin:hash -- "your long admin password"
 ```
 
 ## 3. Add environment variables
@@ -31,7 +29,7 @@ In Netlify: **Site configuration → Environment variables**, scope **Functions*
 | `SUPABASE_SERVICE_ROLE_KEY` | service_role key |
 | `ACTION_TOKEN_SECRET` | from step 2 |
 | `SUPERADMIN_EMAIL` | the superadmin's email address |
-| `ADMIN_PASSWORD_HASH` | from step 2 (the superadmin's password) |
+| `ADMIN_PASSWORD` | the superadmin's password, at least 12 characters (or `ADMIN_PASSWORD_HASH` from `npm run admin:hash`) |
 
 For local development, put the same values in `.env.local` (gitignored).
 
@@ -52,7 +50,7 @@ For local development, put the same values in `.env.local` (gitignored).
 
 ## Admin accounts (invite only)
 
-- **Superadmin:** `SUPERADMIN_EMAIL` + `ADMIN_PASSWORD_HASH`. Created automatically on first sign-in. It can't be deactivated or changed from the admin page. To change its password, make a new hash and redeploy. To hand over superadmin, change `SUPERADMIN_EMAIL`; the old superadmin account stops working.
+- **Superadmin:** `SUPERADMIN_EMAIL` + `ADMIN_PASSWORD`. Created automatically on first sign-in. It can't be deactivated or changed from the admin page. To change its password, change `ADMIN_PASSWORD` and redeploy. To hand over superadmin, change `SUPERADMIN_EMAIL`; the old superadmin account stops working.
 - **Inviting:** Team tab → enter email + role → Send invite. The person opens the link (valid 7 days), sets a password, and confirms with a 6-digit code emailed to them (valid 10 minutes, 5 tries).
 - **Email sending:** uses Gmail (`GMAIL_USER` + `GMAIL_APP_PASSWORD`) if set, otherwise Resend. If sending fails, the Team tab shows the invite link to copy and send yourself.
 - **Roles:**

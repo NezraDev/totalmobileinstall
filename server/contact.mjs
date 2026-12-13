@@ -361,7 +361,9 @@ export async function startContactServer(env = process.env) {
       : contact(request, ip);
   };
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://contact.internal');
+    // Use the address the browser used, so the admin page's same-origin check matches.
+    const host = /^[\w.-]+(:\d+)?$/.test(req.headers.host || '') ? req.headers.host : 'localhost';
+    const url = new URL(req.url, `http://${host}`);
     // Local only: the photos, icon and fonts the admin page uses (Netlify serves these in production).
     const asset = url.pathname.match(/^\/((?:images\/(?:brand|services)|fonts\/admin)\/[\w.-]+\.(webp|png|woff2))$/);
     if (asset && req.method === 'GET') {

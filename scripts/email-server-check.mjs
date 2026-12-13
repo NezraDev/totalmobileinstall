@@ -374,12 +374,27 @@ for (const send of [
 }
 for (let i = 0; i < 5; i++) await handle(request());
 assert.equal((await handle(request())).status, 429);
-const server = await startContactServer({ PORT: '0' });
+const server = await startContactServer({
+  PORT: '0',
+  // Dummy admin settings so admin requests reach the origin check. The database address refuses connections.
+  SUPERADMIN_EMAIL: 'owner@example.test',
+  ADMIN_PASSWORD_HASH: 'scrypt$00$00',
+  SUPABASE_URL: 'http://127.0.0.1:9',
+  SUPABASE_SERVICE_ROLE_KEY: 'test',
+});
 await new Promise((resolve) => server.once('listening', resolve));
 try {
   const base = `http://127.0.0.1:${server.address().port}`;
   assert.equal((await fetch(`${base}/health`)).status, 200);
   assert.equal((await fetch(`${base}/missing`)).status, 404);
+  // The local server passes the admin page the address the browser used, so same-site sign-in is not refused.
+  const signIn = (origin) =>
+    fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: '{"email":"a@example.test","password":"x"}',
+    });
+  assert.notEqual((await signIn(base)).status, 403, 'Same-site admin sign-in reaches the password check');
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }

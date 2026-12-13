@@ -347,6 +347,19 @@ const contactRequest = (body = valid) =>
     status = (await call('/api/admin/login', { method: 'POST', body: { email: `g${i}@example.test`, password: 'x' }, ip: '9.9.9.9' })).status;
   assert.equal(status, 429);
 
+  // Without Remember me: a browser-session cookie and a 12-hour session.
+  const plainLogin = await call('/api/admin/login', { method: 'POST', body: { email: 'boss@example.test', password: 'boss password 123' } });
+  assert.doesNotMatch(plainLogin.headers.get('set-cookie'), /Max-Age/, 'Ends when the browser closes');
+  // Remember me: a 30-day cookie and session, then sign in again.
+  const remembered = await call('/api/admin/login', { method: 'POST', body: { email: 'boss@example.test', password: 'boss password 123', remember: true } });
+  assert.match(remembered.headers.get('set-cookie'), /Max-Age=2592000;/);
+  const rememberedCookie = cookieOf(remembered);
+  time += 29 * 24 * 3600 * 1000;
+  assert.equal((await call('/api/admin/me', { cookie: rememberedCookie })).status, 200, 'Still signed in on day 29');
+  time += 2 * 24 * 3600 * 1000;
+  assert.equal((await call('/api/admin/me', { cookie: rememberedCookie })).status, 401, 'Signed out after 30 days');
+  time -= 31 * 24 * 3600 * 1000;
+
   // Sessions expire after 12 hours; logout ends a session.
   time += 13 * 3600 * 1000;
   assert.equal((await call('/api/admin/me', { cookie: boss })).status, 401);

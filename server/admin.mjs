@@ -27,6 +27,8 @@ const ROLES = [...Object.keys(ROLE_PRESETS), 'custom'];
 
 const SESSION_COOKIE = 'tmi_admin';
 const SESSION_MS = 12 * 60 * 60 * 1000;
+// "Remember me" keeps a session for 30 days; then the person signs in again.
+const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
 const INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 const OTP_MS = 10 * 60 * 1000;
 const OTP_ATTEMPTS = 5;
@@ -151,9 +153,11 @@ export function createAdminHandler({
       headers: { ...securityHeaders, 'Content-Type': 'application/json', ...extra },
     });
 
+  // maxAge null = a browser-session cookie (gone when the browser closes).
   const sessionCookie = (request, value, maxAge) => {
     const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-    return `${SESSION_COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${secure}`;
+    const age = maxAge == null ? '' : `; Max-Age=${maxAge}`;
+    return `${SESSION_COOKIE}=${value}; Path=/${age}; HttpOnly; SameSite=Strict${secure}`;
   };
 
   const readCookie = (request) =>
@@ -191,15 +195,16 @@ export function createAdminHandler({
   }
 
   // ---- sessions ----
-  async function startSession(request, user) {
+  async function startSession(request, user, remember = false) {
+    const lifetime = remember ? REMEMBER_MS : SESSION_MS;
     const token = newToken();
     await db.insert('admin_sessions', {
       user_id: user.id,
       token_hash: sha(token),
-      expires_at: iso(now() + SESSION_MS),
+      expires_at: iso(now() + lifetime),
     });
     await db.update('admin_users', { id: `eq.${user.id}` }, { last_login_at: iso(now()) });
-    return sessionCookie(request, token, SESSION_MS / 1000);
+    return sessionCookie(request, token, remember ? lifetime / 1000 : null);
   }
 
   async function currentUser(request) {
@@ -310,13 +315,13 @@ export function createAdminHandler({
           { email, password_hash: superHash, role: 'superadmin', permissions: [], active: true },
           { upsertOn: 'email' },
         );
-        return json(200, { ok: true }, { 'Set-Cookie': await startSession(request, user) });
+        return json(200, { ok: true }, { 'Set-Cookie': await startSession(request, user, body.remember === true) });
       }
       const user = await userByEmail(email);
       const ok = verifyAdminPassword(body.password, user?.password_hash || DUMMY_HASH);
       if (!user || !ok || user.role === 'superadmin') throw wrong;
       if (!user.active) throw new HttpError(403, 'This account is deactivated. Contact the superadmin.');
-      return json(200, { ok: true }, { 'Set-Cookie': await startSession(request, user) });
+      return json(200, { ok: true }, { 'Set-Cookie': await startSession(request, user, body.remember === true) });
     }
 
     if (path === '/api/admin/logout' && method === 'POST') {

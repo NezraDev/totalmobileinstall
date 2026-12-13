@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import styles from './adminStyles.generated.mjs';
-import { slides } from '../src/content/assets.js';
 
 // Styling is Tailwind only. Classes here are compiled by `npm run build:admin-css`
 // (server/admin.tw.css) and inlined under the page's CSP nonce.
@@ -13,11 +12,6 @@ const securityHeaders = {
   'X-Frame-Options': 'DENY',
 };
 
-const esc = (value) =>
-  String(value ?? '').replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  );
 
 // ---------- shared class lists (markup below and browser script as C) ----------
 const ring = 'focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-royal/30';
@@ -105,9 +99,6 @@ const C = {
   inboxItem: `flex w-full cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-canvas ${ring}`,
   toast: 'pointer-events-auto flex animate-rise items-center gap-3 rounded-xl bg-night px-4 py-3 text-sm text-white shadow-pop motion-reduce:animate-none',
   toastBad: 'pointer-events-auto flex animate-rise items-center gap-3 rounded-xl bg-[#a10002] px-4 py-3 text-sm text-white shadow-pop motion-reduce:animate-none',
-  slide: 'absolute inset-0 size-full object-cover opacity-0 transition-opacity duration-1000 ease-out',
-  slideOn: 'absolute inset-0 size-full object-cover opacity-100 transition-opacity duration-1000 ease-out animate-kenburns motion-reduce:animate-none',
-  dot: `h-1.5 w-6 cursor-pointer rounded-full bg-white/35 transition-all duration-300 hover:bg-white/60 ${ring} aria-[current=true]:w-10 aria-[current=true]:bg-white`,
 };
 
 const svg = (d, size = 18) =>
@@ -130,6 +121,8 @@ const ICON = {
   check: svg('<path d="m5 12 5 5 9-10"/>'),
   calendar: svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>'),
   bolt: svg('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'),
+  eye: svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  eyeOff: svg('<path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.7 3.6"/><path d="M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m3 3 18 18"/>'),
   shield: svg('<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'),
 };
 
@@ -144,43 +137,29 @@ const codeInput = `${C.input} text-center font-display text-2xl font-semibold tr
 const sectionLabel = 'px-3 pt-6 pb-2 text-[11px] font-semibold tracking-[0.14em] text-[#7f8bc4] uppercase';
 const toggle = 'relative h-6 w-11 shrink-0 rounded-full bg-line-strong transition-colors peer-checked:bg-navy peer-focus-visible:ring-3 peer-focus-visible:ring-royal/30 after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5';
 
-// ---------- sign-in slideshow (the landing page hero photographs) ----------
-const heroSlides = slides.slice(0, 5);
-const slideshow = heroSlides
-  .map(
-    (s, i) =>
-      `<img src="${esc(s.srcSmall || s.src)}" srcset="${esc(s.srcSmall || s.src)} 768w, ${esc(s.src)} ${s.width || 1536}w" sizes="(min-width: 1024px) 58vw, 100vw" alt="" ${i ? 'loading="lazy"' : 'fetchpriority="high"'} decoding="async" class="${i ? C.slide : C.slideOn}">`,
-  )
-  .join('');
-
-const authForm = 'w-full max-w-[400px] animate-rise motion-reduce:animate-none';
-const authTitle = 'font-display text-[28px] font-semibold tracking-[-0.02em]';
-const lede = 'mt-2 mb-8 text-muted';
+const authForm = 'w-full';
+const authTitle = 'text-center font-display text-[26px] font-semibold tracking-[-0.02em]';
+const lede = 'mt-2 mb-8 text-center text-muted';
 
 const body = `
 <div class="grid min-h-dvh place-items-center bg-canvas" id="boot" role="status" aria-live="polite">
-<div class="flex flex-col items-center gap-6">${logo()}<span class="size-6 animate-spin rounded-full border-2 border-line-strong border-t-navy motion-reduce:animate-none" aria-hidden="true"></span><span class="sr-only">Loading the admin</span></div>
+<div class="flex flex-col items-center"><span class="size-6 animate-spin rounded-full border-2 border-line-strong border-t-navy motion-reduce:animate-none" aria-hidden="true"></span><span class="sr-only">Loading the admin</span></div>
 </div>
-<div hidden class="grid min-h-dvh grid-rows-[auto_1fr] bg-white lg:grid-cols-[minmax(0,1.25fr)_minmax(460px,1fr)] lg:grid-rows-none" id="auth">
-<section class="relative h-60 overflow-hidden bg-night text-white sm:h-80 lg:h-auto" aria-label="Our recent work">
-<div class="absolute inset-0" id="slides">${slideshow}</div>
-<div class="absolute inset-0 bg-[linear-gradient(180deg,rgb(1_11_61/0.3)_0%,transparent_30%,transparent_70%,rgb(1_11_61/0.55)_100%)]" aria-hidden="true"></div>
-<div class="relative flex h-full flex-col items-start justify-between p-6 sm:p-8 lg:p-12">
+<div hidden class="grid min-h-dvh place-items-center bg-canvas px-4 py-10 sm:px-6" id="auth">
+<main class="w-full max-w-[440px] animate-rise motion-reduce:animate-none">
 <h1 class="sr-only">Total Mobile Install team admin</h1>
-${logo('w-[170px] sm:w-[220px] lg:w-[260px]')}
-<div class="flex gap-2" id="slide-dots" role="group" aria-label="Choose photograph"></div>
-</div>
-</section>
-<main class="flex items-start justify-center px-5 py-10 sm:px-8 lg:items-center lg:py-12">
+<div class="rounded-2xl border border-line bg-white px-6 pt-8 pb-7 shadow-panel sm:px-10 sm:pt-10 sm:pb-9">
+<img src="/images/brand/logo-landscape-360.webp" srcset="/images/brand/logo-landscape-360.webp 1x, /images/brand/logo-landscape-720.webp 2x" alt="Total Mobile Install, auto glass repair" width="360" height="59" class="mx-auto mb-8 block h-auto w-[220px]">
 
 <form class="${authForm}" id="v-login" hidden novalidate>
 <h2 class="${authTitle}">Welcome back</h2>
 <p class="${lede}">Sign in to manage service requests and your team.</p>
 ${label('Email', `<input class="${C.input}" id="login-email" type="email" autocomplete="username" placeholder="you@example.com" required>`)}
-<div class="mb-4"><div class="mb-1.5 flex items-center justify-between"><label for="login-password" class="text-[13px] font-semibold text-ink-2">Password</label><button type="button" class="${linkBtn} text-[13px]" id="to-forgot">Forgot password?</button></div><span class="relative block"><input class="${C.input} pr-16" id="login-password" type="password" autocomplete="current-password" required><button type="button" class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-md px-2 py-1 text-xs font-semibold text-muted hover:bg-canvas hover:text-ink" data-reveal="login-password" aria-label="Show password">Show</button></span></div>
+<div class="mb-4"><div class="mb-1.5 flex items-center justify-between"><label for="login-password" class="text-[13px] font-semibold text-ink-2">Password</label><button type="button" class="${linkBtn} text-[13px]" id="to-forgot">Forgot password?</button></div><span class="relative block"><input class="${C.input} pr-12" id="login-password" type="password" autocomplete="current-password" required><button type="button" class="absolute top-1/2 right-1.5 grid size-9 -translate-y-1/2 cursor-pointer place-items-center rounded-md text-muted transition-colors hover:bg-canvas hover:text-ink ${ring}" data-reveal="login-password" aria-label="Show password" aria-pressed="false">${ICON.eye}</button></span></div>
+<label class="mb-2 inline-flex cursor-pointer items-center gap-2.5 text-sm text-ink-2"><input type="checkbox" id="login-remember" class="${C.check}"><span>Remember me for 30 days</span></label>
 <button class="${C.primary} mt-2 min-h-12 w-full text-[15px]" type="submit">Sign in</button>
 <p class="${C.alert}" id="login-error" role="alert"></p>
-<p class="mt-10 flex items-center gap-2 text-[13px] text-muted">${svg('<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/>', 16)} Private area for the Total Mobile Install team.</p>
+<p class="mt-8 flex items-center justify-center gap-2 text-[13px] text-muted">${svg('<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/>', 16)} Private area for the Total Mobile Install team.</p>
 </form>
 
 <form class="${authForm}" id="v-forgot" hidden novalidate>
@@ -216,7 +195,7 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 </div>
 <p class="${C.alert}" id="invite-error" role="alert"></p>
 </form>
-
+</div>
 </main>
 </div>
 
@@ -363,7 +342,7 @@ ${label('Confirm new password', `<input class="${C.input}" id="pw-confirm" type=
 </div>
 <div class="${C.card} p-6">
 <h2 class="font-display text-lg font-semibold">Security</h2>
-<p class="mt-1 text-sm text-muted">Sessions last 12 hours. Signing out elsewhere keeps you signed in here.</p>
+<p class="mt-1 text-sm text-muted">You stay signed in for 12 hours, or 30 days if you ticked Remember me. Signing out elsewhere keeps you signed in here.</p>
 <div class="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-5"><span><span class="block font-semibold">Other devices</span><span class="block text-[13px] text-muted">Sign out every other browser using your account.</span></span><button class="${C.dangerSoft} ${C.small} shrink-0" type="button" id="revoke-others">Sign out others</button></div>
 </div>
 </div>
@@ -397,7 +376,6 @@ var TITLES={overview:'Overview',requests:'Requests',team:'Team',profile:'Profile
 var SUBS={overview:'Your team at a glance.',requests:'Newest first. Times are New Orleans time.',team:'Invite people, choose what they can do, and turn access off when they leave.',profile:'Your account details.',settings:'Preferences and security.'};
 var me=null,stats=null,current='overview',state={page:1,status:'',q:'',pageSize:50,total:0},inviteToken='',open={},pending=null,refreshTimer=null;
 var prefs={compact:localStorage.getItem('tmi-admin-compact')==='1',refresh:localStorage.getItem('tmi-admin-refresh')!=='0',home:localStorage.getItem('tmi-admin-home')||'overview'};
-var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 function el(tag,props,kids){var n=document.createElement(tag);for(var k in props||{}){var v=props[k];if(v===false||v==null)continue;if(k==='text')n.textContent=v;else if(k==='html')n.innerHTML=v;else n.setAttribute(k,v)}(kids||[]).forEach(function(c){if(c)n.appendChild(typeof c==='string'?document.createTextNode(c):c)});return n}
 function api(path,method,data){return fetch(path,{method:method||'GET',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined}).then(function(r){return r.json().catch(function(){return {}}).then(function(b){b.status=r.status;return b})},function(){return {status:0,error:'Could not reach the server. Check your connection and try again.'}})}
 function can(p){return me&&me.permissions.indexOf(p)>=0}
@@ -428,16 +406,7 @@ function confirmBox(o){
 $('confirm').addEventListener('close',function(){var r=pending;pending=null;if(r)r($('confirm').returnValue==='ok')});
 $('confirm').addEventListener('click',function(e){if(e.target===this)this.close('cancel')});
 
-// ---- sign-in slideshow ----
-(function(){
-  var imgs=$$('#slides img'),dots=$('slide-dots'),i=0,timer=null;
-  if(!imgs.length)return;
-  imgs.forEach(function(_,n){var d=el('button',{type:'button',class:C.dot,'aria-label':'Photograph '+(n+1),'aria-current':String(n===0)});d.onclick=function(){show(n);restart()};dots.appendChild(d)});
-  function show(n){imgs[i].className=C.slide;dots.children[i].setAttribute('aria-current','false');i=n;imgs[i].className=C.slideOn;dots.children[i].setAttribute('aria-current','true')}
-  function restart(){clearInterval(timer);if(!reduce)timer=setInterval(function(){if(!document.hidden&&!$('auth').hidden)show((i+1)%imgs.length)},6000)}
-  show(0);restart();
-})();
-$$('[data-reveal]').forEach(function(b){b.onclick=function(){var i=$(b.getAttribute('data-reveal'));var showing=i.type==='password';i.type=showing?'text':'password';b.textContent=showing?'Hide':'Show';b.setAttribute('aria-label',showing?'Hide password':'Show password')}});
+$$('[data-reveal]').forEach(function(b){b.onclick=function(){var i=$(b.getAttribute('data-reveal'));var showing=i.type==='password';i.type=showing?'text':'password';b.innerHTML=showing?ICON.eyeOff:ICON.eye;b.setAttribute('aria-label',showing?'Hide password':'Show password');b.setAttribute('aria-pressed',String(showing))}});
 
 // ---- views ----
 function view(name){var app=name==='app';$('boot').hidden=true;$('auth').hidden=app;$('v-app').hidden=!app;['login','forgot','invite'].forEach(function(v){$('v-'+v).hidden=v!==name})}
@@ -496,7 +465,7 @@ $('inbox-all').onclick=function(){go('requests','new')};
 // ---- sign in / out ----
 $('v-login').onsubmit=function(e){e.preventDefault();var btn=this.querySelector('[type=submit]');$('login-error').className=C.alert;$('login-error').textContent='';
   if(!$('login-email').value||!$('login-password').value){$('login-error').textContent='Enter your email and password.';return}
-  busy(btn,true);api('/api/admin/login','POST',{email:$('login-email').value,password:$('login-password').value}).then(function(b){busy(btn,false);if(b.ok){$('login-password').value='';start()}else{$('login-error').textContent=b.error||'Could not sign in.';$('login-password').select()}})};
+  busy(btn,true);api('/api/admin/login','POST',{email:$('login-email').value,password:$('login-password').value,remember:$('login-remember').checked}).then(function(b){busy(btn,false);if(b.ok){$('login-password').value='';start()}else{$('login-error').textContent=b.error||'Could not sign in.';$('login-password').select()}})};
 $('logout').onclick=function(){closeMenus();confirmBox({title:'Sign out?',text:'You will need your email and password to sign back in.',ok:'Sign out',danger:true}).then(function(yes){if(!yes)return;api('/api/admin/logout','POST').then(function(){me=null;open={};stopRefresh();history.replaceState(null,'',location.pathname);view('login')})})};
 
 // ---- forgot password ----

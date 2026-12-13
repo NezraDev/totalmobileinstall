@@ -46,7 +46,7 @@ For local development, put the same values in `.env.local` (gitignored).
 - **Database down?** The form falls back to email-only, and rate limits fall back to memory.
 - **Rate limits** are stored as SHA-256 hashes only (no IPs or emails). Old hits are deleted after one day.
 - **Action links** emailed before `ACTION_TOKEN_SECRET` existed keep working for their 7 days.
-- **Admin** sessions last 12 hours and are stored server-side. Sign-in attempts are limited to 10 per 15 minutes per IP and per email.
+- **Admin** sessions last 12 hours and end when the browser closes. With "Remember me" ticked they last 30 days, then the person signs in again. Sessions are stored server-side. Sign-in attempts are limited to 10 per 15 minutes per IP and per email.
 
 ## Admin accounts (invite only)
 

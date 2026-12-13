@@ -48,6 +48,13 @@ try {
   await boss.goto(`${base}/admin`);
   await boss.fill('#login-email', 'boss@example.test');
   await boss.fill('#login-password', 'boss password 123');
+  // The eye button reveals and hides the password.
+  await boss.click('[data-reveal=login-password]');
+  assert.equal(await boss.getAttribute('#login-password', 'type'), 'text');
+  assert.equal(await boss.getAttribute('[data-reveal=login-password]', 'aria-label'), 'Hide password');
+  await boss.click('[data-reveal=login-password]');
+  assert.equal(await boss.getAttribute('#login-password', 'type'), 'password');
+  await boss.check('#login-remember');
   await boss.click('#v-login button[type=submit], #v-login button:not([type])');
   await boss.waitForSelector('#attention >> text=Jordan Customer');
   assert.match(await boss.textContent('#who'), /superadmin/);
@@ -58,6 +65,8 @@ try {
   assert.equal(await boss.isVisible('#v-login'), false, 'No sign-in screen while the session is checked');
   await boss.waitForSelector('#v-app:not([hidden])');
   assert.equal(await boss.textContent('#page-title'), 'Settings');
+  const kept = (await boss.context().cookies()).find((c) => c.name === 'tmi_admin');
+  assert.ok(kept.expires - Date.now() / 1000 > 29 * 24 * 3600, 'Remember me keeps the cookie for 30 days');
   assert.equal(await boss.isVisible('#v-login'), false);
   await boss.click('#nav-overview');
 

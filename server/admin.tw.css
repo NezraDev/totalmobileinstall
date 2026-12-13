@@ -23,7 +23,6 @@
   --animate-rise: rise 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   --animate-pop: pop 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   --animate-shine: shine 1.2s linear infinite;
-  --animate-kenburns: kenburns 7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   @keyframes rise {
     from {
       opacity: 0;
@@ -39,14 +38,6 @@
   @keyframes shine {
     to {
       background-position: -200% 0;
-    }
-  }
-  @keyframes kenburns {
-    from {
-      transform: scale(1.08);
-    }
-    to {
-      transform: scale(1);
     }
   }
 }

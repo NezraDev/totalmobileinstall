@@ -69,6 +69,10 @@ For local development, put the same values in `.env.local` (gitignored).
 - **Forgot password:** "Forgot password?" on the sign-in screen emails a code (not for the superadmin, whose password lives in Netlify). Resetting signs out the account's other sessions.
 - **Free-tier note:** Supabase pauses a free project after about a week with no activity. Data is kept, and you resume it from the dashboard.
 
+## Test locally
+
+Fill `.env.local`, run `npm run start:email`, and open http://localhost:3001/admin. Use `npm run dev:all` to run the website (port 5173) at the same time.
+
 ## Tests
 
 `npm run test:backend` (also part of `npm run check`) runs everything with fakes: no database, network or email. `npm run test:admin-browser` drives the admin page in Edge: sign-in, invite, email code, roles and deactivation.

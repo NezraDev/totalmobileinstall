@@ -398,14 +398,62 @@ export function createAdminHandler({
     };
 
     if (path === '/api/admin/me' && method === 'GET')
-      return json(200, { email: actor.email, role: actor.role, permissions: can, allPermissions: PERMISSIONS, roles: ROLE_PRESETS });
+      return json(200, {
+        email: actor.email,
+        role: actor.role,
+        permissions: can,
+        allPermissions: PERMISSIONS,
+        roles: ROLE_PRESETS,
+        createdAt: actor.created_at || null,
+        lastLoginAt: actor.last_login_at || null,
+      });
+
+    if (path === '/api/admin/stats' && method === 'GET') {
+      need('requests.view');
+      const counts = Object.fromEntries(
+        await Promise.all(
+          REQUEST_STATUSES.map(async (s) => [s, await db.count('requests', { status: `eq.${s}` })]),
+        ),
+      );
+      const urgent = await db.count('requests', { status: 'eq.new', request_type: 'eq.urgent' });
+      const { rows } = await db.listRequests({ status: 'new', limit: 6, offset: 0 });
+      return json(200, {
+        counts,
+        total: Object.values(counts).reduce((a, b) => a + b, 0),
+        urgent,
+        latestNew: rows.map(shapeRequest),
+      });
+    }
+
+    if (path === '/api/admin/password/change' && method === 'POST') {
+      if (actor.role === 'superadmin')
+        throw new HttpError(400, 'The superadmin password is set in Netlify (ADMIN_PASSWORD_HASH).');
+      const body = await readBody(request);
+      await guard(`admin-change:${actor.id}`, 10);
+      if (!verifyAdminPassword(body.current, actor.password_hash))
+        throw new HttpError(400, 'Your current password is not correct.');
+      const problem = passwordProblem(body.password);
+      if (problem) throw new HttpError(400, problem);
+      await db.update('admin_users', { id: `eq.${actor.id}` }, { password_hash: hashAdminPassword(body.password) });
+      await db.remove('admin_sessions', { user_id: `eq.${actor.id}`, token_hash: `neq.${sha(readCookie(request))}` });
+      return json(200, { ok: true });
+    }
+
+    if (path === '/api/admin/sessions/others' && method === 'DELETE') {
+      const removed = await db.remove('admin_sessions', {
+        user_id: `eq.${actor.id}`,
+        token_hash: `neq.${sha(readCookie(request))}`,
+      });
+      return json(200, { ok: true, signedOut: removed.length });
+    }
 
     if (path === '/api/admin/requests' && method === 'GET') {
       need('requests.view');
       const status = url.searchParams.get('status') || '';
       if (status && !REQUEST_STATUSES.includes(status)) throw new HttpError(400, 'Unknown status.');
       const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1));
-      const { rows, total } = await db.listRequests({ status, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
+      const search = url.searchParams.get('q') || '';
+      const { rows, total } = await db.listRequests({ status, search, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
       return json(200, { rows: rows.map(shapeRequest), total, page, pageSize: PAGE_SIZE, statuses: REQUEST_STATUSES });
     }
 

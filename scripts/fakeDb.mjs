@@ -12,7 +12,11 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
   };
   const matches = (row, filters) =>
     Object.entries(filters).every(([col, rule]) =>
-      rule === 'is.null' ? row[col] == null : String(row[col]) === rule.slice(3),
+      rule === 'is.null'
+        ? row[col] == null
+        : rule.startsWith('neq.')
+          ? String(row[col]) !== rule.slice(4)
+          : String(row[col]) === rule.slice(3),
     );
   const db = {
     tables,
@@ -36,7 +40,7 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
       const n = ++clock;
       const created = {
         id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
-        created_at: new Date(1e12 + n).toISOString(),
+        created_at: new Date(Date.now() + n).toISOString(),
         ...structuredClone(defaults[name] || {}),
         ...structuredClone(row),
       };
@@ -70,9 +74,15 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
     async updateRequest(id, patch) {
       return (await db.update('requests', { id: `eq.${id}` }, patch))[0] || null;
     },
-    async listRequests({ status }) {
-      const rows = await db.select('requests', status ? { status: `eq.${status}` } : {});
+    async listRequests({ status, search }) {
+      const term = String(search || '').toLowerCase();
+      const rows = (await db.select('requests', status ? { status: `eq.${status}` } : {}, { order: 'created_at.desc' })).filter(
+        (r) => !term || ['full_name', 'email', 'phone', 'vehicle', 'location'].some((c) => String(r[c] || '').toLowerCase().includes(term)),
+      );
       return { rows, total: rows.length };
+    },
+    async count(name, filters = {}) {
+      return (await db.select(name, filters)).length;
     },
     async hitRate(key) {
       if (failRate) throw new Error('down');

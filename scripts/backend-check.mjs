@@ -273,6 +273,19 @@ const contactRequest = (body = valid) =>
   assert.equal((await call(`/api/admin/team/users/${viewerId}`, { method: 'PATCH', cookie: boss, body: { active: true } })).status, 200);
   assert.equal((await login('viewer@example.test', 'viewer password 1')).status, 200);
 
+  // Dashboard numbers and search.
+  const stats = await (await call('/api/admin/stats', { cookie: boss })).json();
+  assert.equal(stats.total, 1);
+  assert.equal(Object.values(stats.counts).reduce((x, y) => x + y, 0), 1);
+  assert.deepEqual(Object.keys(stats.counts).sort(), ['booked', 'closed', 'contacted', 'new', 'spam']);
+  assert.equal((await call('/api/admin/stats')).status, 401);
+  const found = await (await call('/api/admin/requests?q=' + encodeURIComponent(valid.fullName.split(' ')[0]), { cookie: boss })).json();
+  assert.equal(found.total, 1, 'Search finds by name');
+  const missing = await (await call('/api/admin/requests?q=zzzz-no-match', { cookie: boss })).json();
+  assert.equal(missing.total, 0, 'Search filters out non-matches');
+  const odd = await call('/api/admin/requests?q=' + encodeURIComponent('a,b)(or=*'), { cookie: boss });
+  assert.equal(odd.status, 200, 'Search strips filter syntax');
+
   // Delete permission.
   assert.equal((await call(`/api/admin/requests/${requestId}`, { method: 'DELETE', cookie: boss })).status, 200);
   assert.equal(db.rows.length, 0);
@@ -288,6 +301,24 @@ const contactRequest = (body = valid) =>
   assert.equal((await call('/api/admin/me', { cookie: editor.cookie })).status, 401, 'Reset signs out old sessions');
   assert.equal((await login('editor@example.test', 'member password 1')).status, 401);
   assert.equal((await login('editor@example.test', 'brand new password')).status, 200);
+
+  // Changing your own password needs the current one and signs out your other sessions.
+  const editorHere = (await login('editor@example.test', 'brand new password')).cookie;
+  const editorThere = (await login('editor@example.test', 'brand new password')).cookie;
+  assert.equal((await call('/api/admin/password/change', { method: 'POST', cookie: editorHere, body: { current: 'wrong password 12', password: 'changed password 1' } })).status, 400);
+  assert.equal((await call('/api/admin/password/change', { method: 'POST', cookie: editorHere, body: { current: 'brand new password', password: 'short' } })).status, 400);
+  assert.equal((await call('/api/admin/password/change', { method: 'POST', cookie: editorHere, body: { current: 'brand new password', password: 'changed password 1' } })).status, 200);
+  assert.equal((await call('/api/admin/me', { cookie: editorHere })).status, 200, 'Stays signed in here');
+  assert.equal((await call('/api/admin/me', { cookie: editorThere })).status, 401, 'Other sessions end');
+  assert.equal((await login('editor@example.test', 'changed password 1')).status, 200);
+  assert.equal((await call('/api/admin/password/change', { method: 'POST', cookie: boss, body: { current: 'boss password 123', password: 'changed password 1' } })).status, 400, 'Superadmin password lives in Netlify');
+
+  // Sign out other devices.
+  const deviceB = (await login('editor@example.test', 'changed password 1')).cookie;
+  const revoked = await (await call('/api/admin/sessions/others', { method: 'DELETE', cookie: editorHere })).json();
+  assert.ok(revoked.ok && revoked.signedOut >= 1);
+  assert.equal((await call('/api/admin/me', { cookie: deviceB })).status, 401);
+  assert.equal((await call('/api/admin/me', { cookie: editorHere })).status, 200);
 
   // Codes lock after five wrong tries.
   await call('/api/admin/password/forgot', { method: 'POST', body: { email: 'manager-a@example.test' } });
@@ -325,4 +356,4 @@ const contactRequest = (body = valid) =>
   assert.match(noMailBody.link, /\/admin#invite=/);
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles and resets.');
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search and password changes.');

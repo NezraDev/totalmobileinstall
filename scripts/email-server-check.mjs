@@ -374,7 +374,7 @@ for (const send of [
 }
 for (let i = 0; i < 5; i++) await handle(request());
 assert.equal((await handle(request())).status, 429);
-const server = startContactServer({ PORT: '0' });
+const server = await startContactServer({ PORT: '0' });
 await new Promise((resolve) => server.once('listening', resolve));
 try {
   const base = `http://127.0.0.1:${server.address().port}`;

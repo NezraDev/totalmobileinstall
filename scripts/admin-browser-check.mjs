@@ -49,7 +49,7 @@ try {
   await boss.fill('#login-email', 'boss@example.test');
   await boss.fill('#login-password', 'boss password 123');
   await boss.click('#v-login button[type=submit], #v-login button:not([type])');
-  await boss.waitForSelector('text=Jordan Customer');
+  await boss.waitForSelector('#attention >> text=Jordan Customer');
   assert.match(await boss.textContent('#who'), /superadmin/);
 
   await boss.click('#tab-team');
@@ -70,20 +70,32 @@ try {
   await viewer.waitForSelector('#invite-code', { state: 'visible' });
   await viewer.fill('#invite-code', mails.at(-1).text.match(/Code: (\d{6})/)[1]);
   await viewer.click('#invite-verify');
-  await viewer.waitForSelector('text=Jordan Customer');
+  await viewer.waitForSelector('#attention >> text=Jordan Customer');
   assert.equal(await viewer.isHidden('#tab-team'), true, 'Viewers do not see the Team tab');
   assert.equal(await viewer.locator('#list select').count(), 0, 'Viewers cannot edit');
 
   await boss.click('#tab-team');
   await boss.waitForSelector('#users >> text=viewer@example.test');
-  boss.on('dialog', (d) => d.accept());
   await boss.locator('#users article', { hasText: 'viewer@example.test' }).locator('button', { hasText: 'Deactivate' }).click();
+  await boss.waitForSelector('#confirm[open]');
+  assert.match(await boss.textContent('#confirm-title'), /Deactivate viewer@example.test/);
+  await boss.click('#confirm-ok');
   await boss.waitForSelector('#users >> text=Deactivated');
 
   await viewer.click('#refresh');
   await viewer.waitForSelector('#v-login', { state: 'visible' });
   assert.deepEqual(errors, [], `Browser errors: ${errors.join('; ')}`);
-  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view and deactivation.');
+  // Sign-out asks for confirmation from the profile menu.
+  await boss.click('#profile-btn');
+  await boss.click('#logout');
+  await boss.waitForSelector('#confirm[open]');
+  await boss.click('#confirm-cancel');
+  assert.equal(await boss.isVisible('#v-app'), true, 'Cancel keeps you signed in');
+  await boss.click('#profile-btn');
+  await boss.click('#logout');
+  await boss.click('#confirm-ok');
+  await boss.waitForSelector('#v-login', { state: 'visible' });
+  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation and sign-out.');
 } finally {
   await browser.close();
   server.close();

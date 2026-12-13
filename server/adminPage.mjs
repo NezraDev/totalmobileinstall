@@ -1,4 +1,9 @@
 import { randomBytes } from 'node:crypto';
+import styles from './adminStyles.generated.mjs';
+import { slides } from '../src/content/assets.js';
+
+// Styling is Tailwind only. Classes here are compiled by `npm run build:admin-css`
+// (server/admin.tw.css) and inlined under the page's CSP nonce.
 
 const securityHeaders = {
   'Cache-Control': 'no-store',
@@ -8,255 +13,695 @@ const securityHeaders = {
   'X-Frame-Options': 'DENY',
 };
 
-const styles = `
-:root{--blue:#011a82;--red:#d30103;--line:#d9deef;--muted:#5b6385;--ok:#0a6b2e}
-*{box-sizing:border-box}
-body{margin:0;font:15px/1.5 'Segoe UI',Helvetica,Arial,sans-serif;color:#0b1033;background:#f5f7fd}
-header{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:14px 20px;background:var(--blue);color:#fff}
-header h1{margin:0;font-size:18px;font-weight:600}
-header .who{font-size:13px;opacity:.85;margin-right:8px}
-main{max-width:1200px;margin:0 auto;padding:20px}
-button,select,input,textarea{font:inherit}
-button{padding:8px 14px;border:0;border-radius:3px;background:var(--red);color:#fff;font-weight:600;cursor:pointer}
-button.quiet{background:transparent;color:inherit;border:1px solid currentColor}
-button.link{background:none;border:0;color:var(--blue);padding:0;text-decoration:underline;font-weight:400}
-button:disabled{opacity:.5;cursor:default}
-:focus-visible{outline:2px solid var(--red);outline-offset:2px}
-.panel{max-width:380px;margin:50px auto;padding:24px;background:#fff;border:1px solid var(--line);border-radius:4px}
-.panel h2{margin:0 0 14px;font-size:18px}
-.panel label{display:block;margin-bottom:12px}
-.panel input{display:block;width:100%;margin-top:4px;padding:10px;border:1px solid var(--line);border-radius:3px}
-.panel .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
-.tabs{display:flex;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--line)}
-.tabs button{background:none;color:var(--muted);border-radius:0;border-bottom:3px solid transparent}
-.tabs button[aria-selected=true]{color:var(--blue);border-bottom-color:var(--red)}
-.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}
-.bar select,.bar input{padding:6px;border:1px solid var(--line);border-radius:3px}
-.muted{color:var(--muted)}
-.card{background:#fff;border:1px solid var(--line);border-radius:4px;padding:14px 16px;margin-bottom:12px}
-.card h3{margin:0 0 4px;font-size:16px}
-.meta{color:var(--muted);font-size:13px;margin-bottom:8px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:4px 16px;margin-bottom:10px}
-.grid b{font-weight:600}
-.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;background:#e8ecfa;margin-left:6px}
-.badge.warn{background:#fde2e2;color:#8a0002}
-.badge.ok{background:#dcf3e4;color:var(--ok)}
-.edit{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
-.edit textarea{flex:1 1 280px;min-height:38px;padding:6px;border:1px solid var(--line);border-radius:3px}
-.perms{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0}
-.perms label{font-size:14px}
-.msg{white-space:pre-wrap;background:#f5f7fd;padding:8px;border-radius:3px;margin:0 0 10px}
-.error{color:#8a0002}
-.note{color:var(--ok)}
-.pager{display:flex;gap:8px;justify-content:center;margin-top:16px}
-.copy{word-break:break-all;background:#fff8d6;padding:8px;border-radius:3px}
-[hidden]{display:none!important}
-`;
+const esc = (value) =>
+  String(value ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+
+// ---------- shared class lists (markup below and browser script as C) ----------
+const ring = 'focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-royal/30';
+const btn = `inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border px-4 text-sm font-semibold transition duration-150 ease-out-expo active:translate-y-px ${ring} disabled:cursor-default disabled:opacity-55 disabled:active:translate-y-0 aria-busy:cursor-progress`;
+const field = `block w-full min-h-11 rounded-lg border border-line-strong bg-white px-3.5 py-2 text-ink transition duration-150 placeholder:text-[#6b7394] hover:border-[#9aa3c2] focus:border-royal focus:outline-none focus:ring-3 focus:ring-royal/25`;
+const C = {
+  primary: `${btn} border-transparent bg-navy text-white shadow-[0_1px_0_rgb(255_255_255/0.12)_inset,0_6px_16px_-8px_rgb(1_26_130/0.7)] hover:bg-royal`,
+  secondary: `${btn} border-line-strong bg-white text-ink hover:border-navy hover:text-navy`,
+  danger: `${btn} border-transparent bg-signal text-white hover:bg-[#b00002]`,
+  dangerSoft: `${btn} border-[#f0c4c4] bg-white text-[#a10002] hover:border-[#a10002] hover:bg-[#fff1f1]`,
+  small: 'min-h-9 px-3',
+  input: field,
+  select: `${field} appearance-none pr-9`,
+  textarea: `${field} min-h-[88px] resize-y leading-snug`,
+  label: 'mb-1.5 block text-[13px] font-semibold text-ink-2',
+  alert: 'mt-4 rounded-lg bg-[#fff1f1] px-3.5 py-2.5 text-sm text-[#8a0002] empty:hidden',
+  alertInfo: 'mt-4 rounded-lg bg-[#eef1ff] px-3.5 py-2.5 text-sm text-navy empty:hidden',
+  alertOk: 'mt-4 rounded-lg bg-[#e5f6ec] px-3.5 py-2.5 text-sm text-[#0b6b34] empty:hidden',
+  pill: 'inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold capitalize before:size-1.5 before:rounded-full before:bg-current',
+  status: {
+    new: 'bg-[#e7ebff] text-royal',
+    contacted: 'bg-[#fff1d1] text-[#7a4b00]',
+    booked: 'bg-[#ddf4e6] text-[#0b6b34]',
+    closed: 'bg-[#eceef3] text-[#474d66]',
+    spam: 'bg-[#fde4e4] text-[#a10002]',
+    active: 'bg-[#ddf4e6] text-[#0b6b34]',
+    off: 'bg-[#eceef3] text-[#474d66]',
+  },
+  bar: {
+    new: 'bg-royal',
+    contacted: 'bg-[#e0a21a]',
+    booked: 'bg-[#16a058]',
+    closed: 'bg-[#9aa0b8]',
+    spam: 'bg-signal',
+  },
+  role: 'inline-flex h-[22px] items-center rounded-full px-2 text-xs font-semibold capitalize',
+  roleSuper: 'bg-[linear-gradient(135deg,#010b3d,#011bca)] text-white',
+  roleOther: 'bg-[#eef1ff] text-navy',
+  main: 'block truncate font-semibold',
+  sub: 'mt-0.5 block truncate text-[13px] text-muted',
+  card: 'rounded-2xl border border-line bg-white shadow-panel',
+  table: 'overflow-hidden rounded-2xl border border-line bg-white shadow-panel',
+  rqRow: `grid w-full cursor-pointer grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3.5 text-left transition-colors duration-150 hover:bg-[#f7f8fd] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-royal/30 group-data-[compact=true]:py-2 lg:min-h-16 lg:grid-cols-[118px_minmax(160px,1.3fr)_minmax(200px,1.7fr)_minmax(130px,1fr)_150px_28px] lg:gap-4 lg:px-5 lg:py-2.5 lg:group-data-[compact=true]:min-h-11 lg:group-data-[compact=true]:py-1`,
+  rqOpen: 'bg-[#f4f6ff]',
+  cStatus: 'col-span-2 lg:col-span-1',
+  cName: 'col-start-1 row-start-1 min-w-0 lg:col-start-auto lg:row-start-auto',
+  cWide: 'col-span-2 min-w-0 lg:col-span-1',
+  cTime: 'hidden lg:block',
+  chev: 'col-start-2 row-start-1 text-muted transition-transform duration-200 lg:col-start-auto lg:row-start-auto',
+  detail: 'grid animate-rise gap-7 border-t border-line bg-[#fbfcff] p-4 motion-reduce:animate-none lg:grid-cols-[minmax(0,1fr)_minmax(280px,380px)] lg:px-5 lg:pt-5 lg:pb-6',
+  facts: 'm-0 grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-6 gap-y-3.5',
+  dt: 'text-xs font-semibold text-muted',
+  dd: 'mt-0.5 ml-0 [overflow-wrap:anywhere]',
+  contact: 'inline-flex items-center gap-1.5 font-semibold text-royal underline underline-offset-3 hover:text-navy',
+  message: 'mt-4.5 max-w-[70ch] rounded-lg border border-line bg-white px-3.5 py-3 whitespace-pre-wrap',
+  flag: 'inline-flex h-5 items-center rounded px-2 text-xs font-semibold bg-[#fde4e4] text-[#a10002]',
+  saved: 'text-[13px] text-muted',
+  savedOk: 'text-[13px] text-[#0b6b34]',
+  savedBad: 'text-[13px] text-[#a10002]',
+  empty: 'px-6 py-14 text-center',
+  emptyTitle: 'text-base font-semibold',
+  emptyText: 'mx-auto mt-1.5 max-w-[46ch] text-sm text-muted',
+  skel: 'grid grid-cols-[118px_1.3fr_1.7fr_1fr_150px] items-center gap-4 border-b border-line p-5',
+  skelBar: 'h-3 animate-shine rounded-md bg-[linear-gradient(90deg,#eceff6_0,#f6f7fb_50%,#eceff6_100%)] bg-size-[200%_100%] motion-reduce:animate-none',
+  member: 'grid items-center gap-2 border-b border-line p-4 last:border-b-0 lg:min-h-[68px] lg:grid-cols-[minmax(200px,1.4fr)_minmax(170px,1fr)_110px_150px_minmax(250px,1.3fr)] lg:gap-4 lg:px-5 lg:py-3',
+  memberActions: 'flex flex-wrap items-center gap-2 lg:justify-end',
+  memberNote: 'text-[13px] text-muted lg:text-right',
+  perms: 'mt-3.5 flex flex-wrap gap-x-5 gap-y-2 lg:col-span-full',
+  permLabel: 'inline-flex cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default has-disabled:text-[#8a90aa]',
+  check: 'size-4 accent-navy',
+  labelSm: 'text-xs font-semibold text-muted lg:hidden',
+  inviteItem: 'grid items-center gap-2 border-b border-line p-4 last:border-b-0 lg:grid-cols-[minmax(200px,1.4fr)_1fr_1fr_auto] lg:gap-4 lg:px-5 lg:py-3.5',
+  copy: 'mt-2.5 rounded-lg bg-[#fff7dc] px-3 py-2.5 text-[13px] break-all',
+  selectWrap: 'relative block',
+  selectIcon: 'pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink-2',
+  navItem: `group/nav flex min-h-10 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-left text-sm font-medium text-[#b9c2ee] transition-colors duration-150 hover:bg-white/6 hover:text-white focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-white/30 aria-[current=page]:bg-white/10 aria-[current=page]:text-white aria-[current=page]:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]`,
+  navDot: 'size-2 shrink-0 rounded-full',
+  navCount: 'ml-auto min-w-6 rounded-full bg-white/8 px-1.5 text-center text-xs font-semibold text-[#c7cff5] group-aria-[current=page]/nav:bg-white/16 group-aria-[current=page]/nav:text-white',
+  navCountHot: 'ml-auto min-w-6 rounded-full bg-signal px-1.5 text-center text-xs font-semibold text-white',
+  stat: `group/stat flex cursor-pointer flex-col gap-4 rounded-2xl border border-line bg-white p-5 text-left shadow-panel transition duration-200 ease-out-expo hover:-translate-y-0.5 hover:border-[#b7c1f5] ${ring}`,
+  statIcon: 'grid size-10 place-items-center rounded-xl',
+  attention: `flex w-full cursor-pointer items-center gap-4 px-5 py-3.5 text-left transition-colors hover:bg-[#f7f8fd] ${ring} focus-visible:ring-inset`,
+  avatar: 'grid size-9 shrink-0 place-items-center rounded-full bg-[linear-gradient(135deg,#011bca,#010b3d)] font-display text-sm font-semibold text-white',
+  menuItem: `flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-ink-2 transition-colors hover:bg-canvas hover:text-ink ${ring}`,
+  inboxItem: `flex w-full cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-canvas ${ring}`,
+  toast: 'pointer-events-auto flex animate-rise items-center gap-3 rounded-xl bg-night px-4 py-3 text-sm text-white shadow-pop motion-reduce:animate-none',
+  toastBad: 'pointer-events-auto flex animate-rise items-center gap-3 rounded-xl bg-[#a10002] px-4 py-3 text-sm text-white shadow-pop motion-reduce:animate-none',
+  slide: 'absolute inset-0 size-full object-cover opacity-0 transition-opacity duration-1000 ease-out',
+  slideOn: 'absolute inset-0 size-full object-cover opacity-100 transition-opacity duration-1000 ease-out animate-kenburns motion-reduce:animate-none',
+  dot: `h-1.5 w-6 cursor-pointer rounded-full bg-white/35 transition-all duration-300 hover:bg-white/60 ${ring} aria-[current=true]:w-10 aria-[current=true]:bg-white`,
+};
+
+const svg = (d, size = 18) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  chev: svg('<path d="m6 9 6 6 6-6"/>', 16),
+  phone: svg('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>', 16),
+  mail: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
+  logout: svg('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/>'),
+  refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
+  grid: svg('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
+  inbox: svg('<path d="M4 13h4l2 3h4l2-3h4"/><path d="M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/>'),
+  users: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>'),
+  user: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
+  settings: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
+  menu: svg('<path d="M4 6h16M4 12h16M4 18h16"/>', 20),
+  close: svg('<path d="M6 6l12 12M18 6 6 18"/>', 20),
+  search: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', 16),
+  alert: svg('<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>'),
+  check: svg('<path d="m5 12 5 5 9-10"/>'),
+  calendar: svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>'),
+  bolt: svg('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'),
+  shield: svg('<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'),
+};
+
+const mark = (dark, compact = false) => `<span class="inline-flex items-center gap-2.5 leading-none">
+<span class="${dark ? 'rounded-lg bg-white px-1.5 py-1 shadow-[0_6px_18px_-8px_rgb(0_0_0/0.6)]' : ''}"><img src="/images/brand/icon-160.webp" alt="" width="52" height="27" class="block h-auto ${compact ? 'w-10' : 'w-11 sm:w-[52px]'}"></span>
+<span class="flex flex-col gap-1.5"><span class="font-display text-[13px] font-semibold tracking-[-0.01em] whitespace-nowrap ${dark ? 'text-white' : 'text-royal'}"><b class="font-bold ${dark ? 'text-[#a9b6ff]' : 'text-navy'}">TOTAL</b> MOBILE INSTALL</span><span class="text-[9px] font-semibold tracking-[0.16em] whitespace-nowrap ${dark ? 'text-[#ff9a9b]' : 'text-signal'}">AUTO GLASS REPAIR</span></span>
+</span>`;
+
+const label = (text, control, hint = '') =>
+  `<label class="mb-4 block"><span class="${C.label}">${text}</span>${control}${hint ? `<p class="mt-1.5 text-[13px] text-muted">${hint}</p>` : ''}</label>`;
+const linkBtn = 'cursor-pointer text-sm font-semibold text-royal underline-offset-3 hover:text-navy hover:underline';
+const codeInput = `${C.input} text-center font-display text-2xl font-semibold tracking-[.4em]`;
+const sectionLabel = 'px-3 pt-6 pb-2 text-[11px] font-semibold tracking-[0.14em] text-[#7f8bc4] uppercase';
+const toggle = 'relative h-6 w-11 shrink-0 rounded-full bg-line-strong transition-colors peer-checked:bg-navy peer-focus-visible:ring-3 peer-focus-visible:ring-royal/30 after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5';
+
+// ---------- sign-in slideshow (the landing page hero photographs) ----------
+const heroSlides = slides.slice(0, 5);
+const slideshow = heroSlides
+  .map(
+    (s, i) =>
+      `<img src="${esc(s.srcSmall || s.src)}" srcset="${esc(s.srcSmall || s.src)} 768w, ${esc(s.src)} ${s.width || 1536}w" sizes="(min-width: 1024px) 58vw, 100vw" alt="" ${i ? 'loading="lazy"' : 'fetchpriority="high"'} decoding="async" class="${i ? C.slide : C.slideOn}">`,
+  )
+  .join('');
+const captions = JSON.stringify(heroSlides.map((s) => s.title || s.caption || ''));
+
+const authForm = 'w-full max-w-[400px] animate-rise motion-reduce:animate-none';
+const authTitle = 'font-display text-[28px] font-semibold tracking-[-0.02em]';
+const lede = 'mt-2 mb-8 text-muted';
 
 const body = `
-<header><h1>Total Mobile Install admin</h1><div><span class="who" id="who"></span><button class="quiet" id="logout" hidden>Sign out</button></div></header>
-<main>
-<form class="panel" id="v-login" hidden>
-<h2>Sign in</h2>
-<label>Email<input id="login-email" type="email" autocomplete="username" required></label>
-<label>Password<input id="login-password" type="password" autocomplete="current-password" required></label>
-<div class="row"><button>Sign in</button><button type="button" class="link" id="to-forgot">Forgot password?</button></div>
-<p class="error" id="login-error" role="alert"></p>
-</form>
-
-<form class="panel" id="v-forgot" hidden>
-<h2>Reset your password</h2>
-<div id="forgot-step1">
-<label>Email<input id="forgot-email" type="email" autocomplete="username"></label>
-<button type="button" id="forgot-send">Email me a code</button>
+<div class="grid min-h-dvh grid-rows-[auto_1fr] bg-white lg:grid-cols-[minmax(0,1.25fr)_minmax(460px,1fr)] lg:grid-rows-none" id="auth">
+<section class="relative h-60 overflow-hidden bg-night text-white sm:h-80 lg:h-auto" aria-label="Our recent work">
+<div class="absolute inset-0" id="slides">${slideshow}</div>
+<div class="absolute inset-0 bg-[linear-gradient(180deg,rgb(1_11_61/0.55)_0%,rgb(1_11_61/0.15)_38%,rgb(1_11_61/0.92)_100%)]" aria-hidden="true"></div>
+<div class="absolute inset-0 bg-[radial-gradient(80%_60%_at_0%_100%,rgb(1_27_202/0.45),transparent)]" aria-hidden="true"></div>
+<div class="relative flex h-full flex-col justify-between p-6 sm:p-8 lg:p-12">
+${mark(true)}
+<div>
+<p class="hidden text-sm font-medium text-[#c7cff5] lg:block" id="slide-caption" aria-live="off"></p>
+<h1 class="mt-2 font-display text-3xl font-semibold tracking-[-0.025em] sm:text-4xl lg:max-w-[14ch] lg:text-[52px] lg:leading-[1.05]">Team admin</h1>
+<p class="mt-3 hidden max-w-[42ch] text-base text-[#d6dcfa] lg:block">Every request, every follow-up, every person on the team, in one place.</p>
+<div class="mt-6 flex gap-2" id="slide-dots" role="group" aria-label="Choose photograph"></div>
 </div>
-<div id="forgot-step2" hidden>
-<p class="muted">If this email has an admin account, we sent a 6-digit code to it.</p>
-<label>Code<input id="forgot-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
-<label>New password (12+ characters)<input id="forgot-password" type="password" autocomplete="new-password"></label>
-<button type="button" id="forgot-reset">Set new password</button>
-</div>
-<p><button type="button" class="link" id="forgot-back">Back to sign in</button></p>
-<p class="error" id="forgot-error" role="alert"></p>
-</form>
-
-<form class="panel" id="v-invite" hidden>
-<h2>Create your admin account</h2>
-<p class="muted" id="invite-for"></p>
-<div id="invite-step1">
-<label>Password (12+ characters)<input id="invite-password" type="password" autocomplete="new-password"></label>
-<label>Confirm password<input id="invite-confirm" type="password" autocomplete="new-password"></label>
-<button type="button" id="invite-accept">Continue</button>
-</div>
-<div id="invite-step2" hidden>
-<p class="muted">We emailed a 6-digit code to you. It expires in 10 minutes.</p>
-<label>Code<input id="invite-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
-<div class="row"><button type="button" id="invite-verify">Create account</button><button type="button" class="link" id="invite-resend">Send a new code</button></div>
-</div>
-<p class="error" id="invite-error" role="alert"></p>
-</form>
-
-<section id="v-app" hidden>
-<div class="tabs" role="tablist">
-<button role="tab" id="tab-requests" aria-selected="true">Requests</button>
-<button role="tab" id="tab-team" aria-selected="false" hidden>Team</button>
-</div>
-<div id="p-requests">
-<div class="bar">
-<label>Status <select id="status"><option value="">All</option></select></label>
-<button class="quiet" id="refresh">Refresh</button>
-<span class="muted" id="count"></span>
-</div>
-<p class="error" id="app-error" role="alert"></p>
-<div id="list"></div>
-<div class="pager"><button class="quiet" id="prev">Previous</button><button class="quiet" id="next">Next</button></div>
-</div>
-<div id="p-team" hidden>
-<form class="card" id="invite-form">
-<h3>Invite an admin</h3>
-<div class="bar">
-<input id="new-email" type="email" placeholder="email@example.com" aria-label="Email to invite" required>
-<select id="new-role" aria-label="Role"></select>
-<button>Send invite</button>
-</div>
-<div class="perms" id="new-perms" hidden></div>
-<p class="note" id="invite-note" role="status"></p>
-</form>
-<p class="error" id="team-error" role="alert"></p>
-<h3>Accounts</h3><div id="users"></div>
-<h3>Pending invites</h3><div id="invites"></div>
 </div>
 </section>
-</main>`;
+<main class="flex items-start justify-center px-5 py-10 sm:px-8 lg:items-center lg:py-12">
+
+<form class="${authForm}" id="v-login" hidden novalidate>
+<h2 class="${authTitle}">Welcome back</h2>
+<p class="${lede}">Sign in to manage service requests and your team.</p>
+${label('Email', `<input class="${C.input}" id="login-email" type="email" autocomplete="username" placeholder="you@example.com" required>`)}
+<div class="mb-4"><div class="mb-1.5 flex items-center justify-between"><label for="login-password" class="text-[13px] font-semibold text-ink-2">Password</label><button type="button" class="${linkBtn} text-[13px]" id="to-forgot">Forgot password?</button></div><span class="relative block"><input class="${C.input} pr-16" id="login-password" type="password" autocomplete="current-password" required><button type="button" class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-md px-2 py-1 text-xs font-semibold text-muted hover:bg-canvas hover:text-ink" data-reveal="login-password" aria-label="Show password">Show</button></span></div>
+<button class="${C.primary} mt-2 min-h-12 w-full text-[15px]" type="submit">Sign in</button>
+<p class="${C.alert}" id="login-error" role="alert"></p>
+<p class="mt-10 flex items-center gap-2 text-[13px] text-muted">${svg('<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/>', 16)} Private area for the Total Mobile Install team.</p>
+</form>
+
+<form class="${authForm}" id="v-forgot" hidden novalidate>
+<h2 class="${authTitle}">Reset your password</h2>
+<div id="forgot-step1">
+<p class="${lede}">Enter your admin email and we'll send you a 6-digit code.</p>
+${label('Email', `<input class="${C.input}" id="forgot-email" type="email" autocomplete="username">`)}
+<button type="button" class="${C.primary} min-h-12 w-full" id="forgot-send">Email me a code</button>
+</div>
+<div id="forgot-step2" hidden>
+<p class="${lede}">If this email has an admin account, a code is on its way. It expires in 10 minutes.</p>
+${label('6-digit code', `<input class="${codeInput}" id="forgot-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">`)}
+${label('New password', `<input class="${C.input}" id="forgot-password" type="password" autocomplete="new-password">`, 'At least 12 characters.')}
+<button type="button" class="${C.primary} min-h-12 w-full" id="forgot-reset">Set new password</button>
+</div>
+<button type="button" class="${linkBtn} mt-6" id="forgot-back">Back to sign in</button>
+<p class="${C.alert}" id="forgot-error" role="alert"></p>
+</form>
+
+<form class="${authForm}" id="v-invite" hidden novalidate>
+<h2 class="${authTitle}">Create your admin account</h2>
+<p class="${lede}" id="invite-for"></p>
+<div id="invite-step1">
+${label('Password', `<input class="${C.input}" id="invite-password" type="password" autocomplete="new-password">`, 'At least 12 characters.')}
+${label('Confirm password', `<input class="${C.input}" id="invite-confirm" type="password" autocomplete="new-password">`)}
+<button type="button" class="${C.primary} min-h-12 w-full" id="invite-accept">Continue</button>
+</div>
+<div id="invite-step2" hidden>
+<p class="mb-4 text-[13px] text-muted">We emailed you a 6-digit code. It expires in 10 minutes.</p>
+${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">`)}
+<button type="button" class="${C.primary} min-h-12 w-full" id="invite-verify">Create account</button>
+<div class="mt-3"><button type="button" class="${linkBtn}" id="invite-resend">Send a new code</button></div>
+</div>
+<p class="${C.alert}" id="invite-error" role="alert"></p>
+</form>
+
+</main>
+</div>
+
+<div id="v-app" class="min-h-dvh lg:pl-[272px]" hidden>
+<aside id="sidebar" data-open="false" class="fixed inset-y-0 left-0 z-40 flex w-[272px] -translate-x-full flex-col bg-[linear-gradient(180deg,#010b3d_0%,#021052_100%)] text-white shadow-pop transition-transform duration-300 ease-out-expo data-[open=true]:translate-x-0 lg:translate-x-0 lg:shadow-none motion-reduce:transition-none" aria-label="Admin navigation">
+<div class="flex h-[72px] shrink-0 items-center justify-between px-5">${mark(true, true)}<button class="grid size-9 cursor-pointer place-items-center rounded-lg text-[#c7cff5] hover:bg-white/10 lg:hidden ${ring}" id="nav-close" aria-label="Close menu">${ICON.close}</button></div>
+<nav class="flex-1 overflow-y-auto px-3 pb-4">
+<p class="${sectionLabel} pt-3">Workspace</p>
+<button class="${C.navItem}" data-nav="overview" id="nav-overview">${ICON.grid}<span>Overview</span></button>
+<button class="${C.navItem}" data-nav="requests" data-status="" id="nav-requests">${ICON.inbox}<span>All requests</span><span class="${C.navCount}" data-count="total" hidden></span></button>
+<p class="${sectionLabel}">By status</p>
+<div id="nav-statuses"></div>
+<div id="nav-admin">
+<p class="${sectionLabel}">Administration</p>
+<button class="${C.navItem}" data-nav="team" id="tab-team" hidden>${ICON.users}<span>Team</span></button>
+</div>
+<p class="${sectionLabel}">Account</p>
+<button class="${C.navItem}" data-nav="profile" id="nav-profile">${ICON.user}<span>Profile</span></button>
+<button class="${C.navItem}" data-nav="settings" id="nav-settings">${ICON.settings}<span>Settings</span></button>
+</nav>
+<p class="m-3 rounded-xl bg-white/6 p-3.5 text-[13px] leading-snug text-[#c7cff5]">Requests are not confirmed appointments until the team confirms them with the customer.</p>
+</aside>
+<div id="scrim" class="fixed inset-0 z-30 bg-night/55 backdrop-blur-[2px] lg:hidden" hidden></div>
+
+<header class="sticky top-0 z-20 border-b border-line bg-white/85 backdrop-blur-md">
+<div class="flex h-[72px] items-center gap-3 px-4 sm:px-6 lg:px-8">
+<button class="grid size-10 shrink-0 cursor-pointer place-items-center rounded-lg text-ink-2 hover:bg-canvas lg:hidden ${ring}" id="nav-open" aria-label="Open menu" aria-controls="sidebar">${ICON.menu}</button>
+<div class="min-w-0"><h1 class="truncate font-display text-lg font-semibold sm:text-xl" id="page-title">Overview</h1><p class="hidden truncate text-[13px] text-muted sm:block" id="page-sub"></p></div>
+<div class="ml-auto flex items-center gap-1 sm:gap-2">
+<label class="relative hidden md:block" id="search-wrap"><span class="sr-only">Search requests</span><span class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted">${ICON.search}</span><input class="${C.input} min-h-10 w-56 rounded-full border-transparent bg-canvas pl-10 xl:w-80" id="search" type="search" placeholder="Search name, phone, vehicle" autocomplete="off"></label>
+<button class="grid size-10 cursor-pointer place-items-center rounded-full text-ink-2 transition-colors hover:bg-canvas hover:text-ink ${ring}" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
+<div class="relative">
+<button class="relative grid size-10 cursor-pointer place-items-center rounded-full text-ink-2 transition-colors hover:bg-canvas hover:text-ink ${ring}" id="inbox-btn" aria-haspopup="true" aria-expanded="false" aria-controls="inbox" aria-label="New requests">${ICON.mail}<span class="absolute -top-0.5 -right-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-signal px-1 text-[11px] font-semibold text-white ring-2 ring-white" id="inbox-badge" hidden></span></button>
+<div class="absolute right-0 z-30 mt-2 w-[min(360px,calc(100vw-2rem))] origin-top-right animate-pop rounded-2xl border border-line bg-white p-2 shadow-pop motion-reduce:animate-none" id="inbox" hidden>
+<div class="flex items-center justify-between px-3 pt-2 pb-1"><p class="font-display text-[15px] font-semibold">New requests</p><span class="text-[13px] text-muted" id="inbox-count"></span></div>
+<div id="inbox-list" class="max-h-[360px] overflow-y-auto"></div>
+<div class="mt-1 border-t border-line pt-1"><button class="${C.menuItem} justify-center text-royal" id="inbox-all">View all new requests</button></div>
+</div>
+</div>
+<div class="relative">
+<button class="flex cursor-pointer items-center gap-2 rounded-full p-0.5 transition-colors hover:bg-canvas sm:pr-2.5 ${ring}" id="profile-btn" aria-haspopup="true" aria-expanded="false" aria-controls="profile-menu"><span class="${C.avatar}" id="avatar"></span><span class="hidden text-left sm:block"><span class="block max-w-36 truncate text-[13px] font-semibold leading-tight" id="profile-name"></span><span class="block text-xs leading-tight text-muted capitalize" id="profile-role"></span></span><span class="hidden text-muted sm:block">${ICON.chev}</span><span class="sr-only">Account menu</span></button>
+<div class="absolute right-0 z-30 mt-2 w-64 origin-top-right animate-pop rounded-2xl border border-line bg-white p-2 shadow-pop motion-reduce:animate-none" id="profile-menu" hidden>
+<div class="flex items-center gap-3 border-b border-line px-3 pt-2 pb-3" id="who"></div>
+<div class="pt-1.5">
+<button class="${C.menuItem}" data-nav="profile">${ICON.user}<span>Profile</span></button>
+<button class="${C.menuItem}" data-nav="settings">${ICON.settings}<span>Settings</span></button>
+<button class="${C.menuItem} text-[#a10002] hover:bg-[#fff1f1] hover:text-[#a10002]" id="logout">${ICON.logout}<span>Sign out</span></button>
+</div>
+</div>
+</div>
+</div>
+</div>
+</header>
+
+<main class="mx-auto max-w-[1320px] px-4 pt-6 pb-16 sm:px-6 lg:px-8 lg:pt-8">
+
+<section id="p-overview" hidden>
+<div class="mb-7"><h2 class="font-display text-2xl font-semibold tracking-[-0.02em] sm:text-[28px]" id="greeting"></h2><p class="mt-1 text-sm text-muted" id="today"></p></div>
+<div id="overview-locked" hidden></div>
+<div id="overview-body">
+<div class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4" id="stats"></div>
+<div class="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(320px,1fr)]">
+<div class="${C.card} overflow-hidden"><div class="flex items-center justify-between gap-3 px-5 pt-5 pb-4"><div><h3 class="font-display text-base font-semibold">Needs attention</h3><p class="text-[13px] text-muted">Newest requests still marked New.</p></div><button class="${C.secondary} ${C.small}" data-goto="new">View all</button></div><div class="divide-y divide-line border-t border-line" id="attention"></div></div>
+<div class="${C.card} p-5"><h3 class="font-display text-base font-semibold">Pipeline</h3><p class="text-[13px] text-muted">Where every request stands.</p><div class="mt-5 flex h-3 overflow-hidden rounded-full bg-canvas" id="pipeline-bar"></div><ul class="mt-4 space-y-0.5" id="pipeline"></ul></div>
+</div>
+</div>
+</section>
+
+<section id="p-requests" hidden>
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+<label class="relative w-full md:hidden"><span class="sr-only">Search requests</span><span class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted">${ICON.search}</span><input class="${C.input} rounded-full pl-10" id="search-mobile" type="search" placeholder="Search name, phone, vehicle" autocomplete="off"></label>
+<span class="text-sm text-muted" id="count" aria-live="polite"></span>
+</div>
+<p class="${C.alert} mt-0 mb-3" id="app-error" role="alert"></p>
+<div class="${C.table}">
+<div class="hidden min-h-11 grid-cols-[118px_minmax(160px,1.3fr)_minmax(200px,1.7fr)_minmax(130px,1fr)_150px_28px] items-center gap-4 border-b border-line bg-[#f8f9fc] px-5 text-xs font-semibold text-muted lg:grid" aria-hidden="true"><span>Status</span><span>Customer</span><span>Service and vehicle</span><span>Location</span><span>Received</span><span></span></div>
+<div id="list" class="group" data-compact="false"></div>
+</div>
+<div class="mt-4 flex items-center justify-between gap-3"><button class="${C.secondary}" id="prev">Previous</button><span class="text-sm text-muted" id="page-label"></span><button class="${C.secondary}" id="next">Next</button></div>
+</section>
+
+<section id="p-team" hidden>
+<form class="${C.card} mb-7 p-5 sm:p-6" id="invite-form" novalidate>
+<h2 class="font-display text-lg font-semibold">Invite someone</h2>
+<p class="mt-1 mb-5 text-sm text-muted">They get an email link, choose a password, and confirm with a code. The link works for 7 days.</p>
+<div class="grid gap-2.5 lg:grid-cols-[minmax(220px,1fr)_190px_auto]">
+<input class="${C.input}" id="new-email" type="email" placeholder="name@example.com" aria-label="Email to invite" required>
+<span class="${C.selectWrap}"><select class="${C.select}" id="new-role" aria-label="Role"></select><span class="${C.selectIcon}">${ICON.chev}</span></span>
+<button class="${C.primary}" type="submit">Send invite</button>
+</div>
+<p class="mt-2 text-[13px] text-muted" id="role-help"></p>
+<div class="${C.perms}" id="new-perms" hidden></div>
+<div class="${C.alertOk}" id="invite-note" role="status"></div>
+</form>
+<p class="${C.alert} mt-0 mb-3" id="team-error" role="alert"></p>
+<h2 class="mb-3 flex items-baseline gap-2.5 font-display text-base font-semibold">Accounts <span class="font-sans text-[13px] font-semibold text-muted" id="users-count"></span></h2>
+<div class="${C.table} mb-8">
+<div class="hidden min-h-11 grid-cols-[minmax(200px,1.4fr)_minmax(170px,1fr)_110px_150px_minmax(250px,1.3fr)] items-center gap-4 border-b border-line bg-[#f8f9fc] px-5 text-xs font-semibold text-muted lg:grid" aria-hidden="true"><span>Account</span><span>Access</span><span>Status</span><span>Last sign-in</span><span></span></div>
+<div id="users"></div>
+</div>
+<h2 class="mb-3 flex items-baseline gap-2.5 font-display text-base font-semibold">Pending invites <span class="font-sans text-[13px] font-semibold text-muted" id="invites-count"></span></h2>
+<div class="${C.table}"><div id="invites"></div></div>
+</section>
+
+<section id="p-profile" hidden>
+<div class="grid gap-6 xl:grid-cols-2">
+<div class="${C.card} overflow-hidden">
+<div class="h-24 bg-[linear-gradient(120deg,#010b3d,#011bca)]"></div>
+<div class="px-6 pb-6">
+<div class="-mt-9 grid size-[72px] place-items-center rounded-full bg-[linear-gradient(135deg,#011bca,#010b3d)] font-display text-2xl font-semibold text-white ring-4 ring-white" id="profile-avatar"></div>
+<h2 class="mt-3 font-display text-xl font-semibold [overflow-wrap:anywhere]" id="profile-email"></h2>
+<div class="mt-2" id="profile-chip"></div>
+<dl class="mt-6 grid gap-4 sm:grid-cols-2">
+<div><dt class="${C.dt}">Member since</dt><dd class="${C.dd}" id="profile-since"></dd></div>
+<div><dt class="${C.dt}">Last sign-in</dt><dd class="${C.dd}" id="profile-last"></dd></div>
+<div class="sm:col-span-2"><dt class="${C.dt}">Access</dt><dd class="${C.dd} mt-2 flex flex-wrap gap-2" id="profile-perms"></dd></div>
+</dl>
+</div>
+</div>
+<form class="${C.card} p-6" id="password-form" novalidate>
+<h2 class="font-display text-lg font-semibold">Change password</h2>
+<p class="mt-1 mb-5 text-sm text-muted" id="password-help"></p>
+<div id="password-fields">
+${label('Current password', `<input class="${C.input}" id="pw-current" type="password" autocomplete="current-password">`)}
+${label('New password', `<input class="${C.input}" id="pw-new" type="password" autocomplete="new-password">`, 'At least 12 characters.')}
+${label('Confirm new password', `<input class="${C.input}" id="pw-confirm" type="password" autocomplete="new-password">`)}
+<button class="${C.primary}" type="submit">Update password</button>
+</div>
+<p class="${C.alert}" id="password-error" role="alert"></p>
+</form>
+</div>
+</section>
+
+<section id="p-settings" hidden>
+<div class="grid gap-6 xl:grid-cols-2">
+<div class="${C.card} p-6">
+<h2 class="font-display text-lg font-semibold">Display</h2>
+<p class="mt-1 text-sm text-muted">Saved on this device only.</p>
+<div class="mt-4 divide-y divide-line">
+<label class="flex cursor-pointer items-center justify-between gap-4 py-4"><span><span class="block font-semibold">Compact rows</span><span class="block text-[13px] text-muted">Fit more requests on screen.</span></span><input type="checkbox" class="peer sr-only" id="set-compact"><span class="${toggle}" aria-hidden="true"></span></label>
+<label class="flex cursor-pointer items-center justify-between gap-4 py-4"><span><span class="block font-semibold">Auto-refresh</span><span class="block text-[13px] text-muted">Check for new requests every minute.</span></span><input type="checkbox" class="peer sr-only" id="set-refresh"><span class="${toggle}" aria-hidden="true"></span></label>
+<label class="flex items-center justify-between gap-4 py-4"><span><span class="block font-semibold">Start page</span><span class="block text-[13px] text-muted">What opens after you sign in.</span></span><span class="${C.selectWrap} w-44 shrink-0"><select class="${C.select}" id="set-home"><option value="overview">Overview</option><option value="requests">All requests</option></select><span class="${C.selectIcon}">${ICON.chev}</span></span></label>
+</div>
+</div>
+<div class="${C.card} p-6">
+<h2 class="font-display text-lg font-semibold">Security</h2>
+<p class="mt-1 text-sm text-muted">Sessions last 12 hours. Signing out elsewhere keeps you signed in here.</p>
+<div class="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-5"><span><span class="block font-semibold">Other devices</span><span class="block text-[13px] text-muted">Sign out every other browser using your account.</span></span><button class="${C.dangerSoft} ${C.small} shrink-0" type="button" id="revoke-others">Sign out others</button></div>
+</div>
+</div>
+</section>
+
+</main>
+</div>
+
+<dialog id="confirm" class="m-auto w-[min(440px,calc(100vw-2rem))] rounded-2xl border border-line bg-white p-0 text-ink shadow-pop backdrop:bg-night/55 backdrop:backdrop-blur-[3px] open:animate-pop motion-reduce:open:animate-none" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+<form method="dialog" class="p-6">
+<div class="grid size-11 place-items-center rounded-full" id="confirm-icon"></div>
+<h2 class="mt-4 font-display text-lg font-semibold" id="confirm-title"></h2>
+<p class="mt-1.5 text-sm text-muted" id="confirm-text"></p>
+<div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+<button class="${C.secondary}" value="cancel" id="confirm-cancel">Cancel</button>
+<button class="${C.primary}" value="ok" id="confirm-ok">Confirm</button>
+</div>
+</form>
+</dialog>
+<div class="pointer-events-none fixed right-4 bottom-4 z-50 flex flex-col items-end gap-2" id="toasts" aria-live="polite"></div>`;
 
 const script = `
 (function(){
+var C=__C__,ICON=__ICON__,CAPTIONS=__CAPTIONS__;
 var $=function(id){return document.getElementById(id)};
-var LABELS={'requests.view':'View requests','requests.edit':'Edit status & notes','requests.delete':'Delete requests','team.manage':'Manage team'};
-var me=null,state={page:1,status:'',pageSize:50,total:0,statuses:[]},inviteToken='';
-function el(tag,props,kids){var n=document.createElement(tag);for(var k in props||{}){if(k==='text')n.textContent=props[k];else if(props[k]!==false&&props[k]!=null)n.setAttribute(k,props[k])}(kids||[]).forEach(function(c){if(c)n.appendChild(typeof c==='string'?document.createTextNode(c):c)});return n}
-function api(path,method,data){return fetch(path,{method:method||'GET',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined}).then(function(r){return r.json().catch(function(){return {}}).then(function(b){b.status=r.status;return b})},function(){return {status:0,error:'Could not reach the server.'}})}
-function view(name){['login','forgot','invite','app'].forEach(function(v){$('v-'+v).hidden=v!==name});$('logout').hidden=name!=='app';if(name!=='app')$('who').textContent=''}
+var $$=function(sel,root){return [].slice.call((root||document).querySelectorAll(sel))};
+var LABELS={'requests.view':'View requests','requests.edit':'Edit status and notes','requests.delete':'Delete requests','team.manage':'Manage team'};
+var ROLE_HELP={viewer:'Viewer: can see requests.',editor:'Editor: can see requests and update their status and notes.',manager:'Manager: full access to requests, and can invite and manage the team.',custom:'Custom: choose exactly what this person can do.'};
+var STATUSES=['new','contacted','booked','closed','spam'];
+var TITLES={overview:'Overview',requests:'Requests',team:'Team',profile:'Profile',settings:'Settings'};
+var SUBS={overview:'Your team at a glance.',requests:'Newest first. Times are New Orleans time.',team:'Invite people, choose what they can do, and turn access off when they leave.',profile:'Your account details.',settings:'Preferences and security.'};
+var me=null,stats=null,current='overview',state={page:1,status:'',q:'',pageSize:50,total:0},inviteToken='',open={},pending=null,refreshTimer=null;
+var prefs={compact:localStorage.getItem('tmi-admin-compact')==='1',refresh:localStorage.getItem('tmi-admin-refresh')!=='0',home:localStorage.getItem('tmi-admin-home')||'overview'};
+var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function el(tag,props,kids){var n=document.createElement(tag);for(var k in props||{}){var v=props[k];if(v===false||v==null)continue;if(k==='text')n.textContent=v;else if(k==='html')n.innerHTML=v;else n.setAttribute(k,v)}(kids||[]).forEach(function(c){if(c)n.appendChild(typeof c==='string'?document.createTextNode(c):c)});return n}
+function api(path,method,data){return fetch(path,{method:method||'GET',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined}).then(function(r){return r.json().catch(function(){return {}}).then(function(b){b.status=r.status;return b})},function(){return {status:0,error:'Could not reach the server. Check your connection and try again.'}})}
 function can(p){return me&&me.permissions.indexOf(p)>=0}
-function busy(btn,on){btn.disabled=on}
-function roleOptions(select,selected){select.textContent='';['viewer','editor','manager','custom'].forEach(function(r){var o=el('option',{value:r,text:r[0].toUpperCase()+r.slice(1)});if(r===selected)o.selected=true;select.appendChild(o)})}
-function permBoxes(box,checked){box.textContent='';me.allPermissions.forEach(function(p){var c=el('input',{type:'checkbox',value:p});c.checked=checked.indexOf(p)>=0;if(!can(p))c.disabled=true;box.appendChild(el('label',{},[c,' '+LABELS[p]]))})}
-function chosen(box){return [].slice.call(box.querySelectorAll('input:checked')).map(function(c){return c.value})}
+function busy(btn,on){btn.disabled=on;btn.setAttribute('aria-busy',on?'true':'false')}
+function fmt(d,opts){return new Date(d).toLocaleString('en-US',Object.assign({timeZone:'America/Chicago'},opts||{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}
+function ago(d){var s=(Date.now()-new Date(d))/1000;if(s<60)return 'just now';if(s<3600)return Math.floor(s/60)+'m ago';if(s<86400)return Math.floor(s/3600)+'h ago';return Math.floor(s/86400)+'d ago'}
+function cap(s){return s?s[0].toUpperCase()+s.slice(1):s}
+function initials(text){var n=String(text||'?').split('@')[0].replace(/[^a-z0-9]+/gi,' ').trim().split(' ');return ((n[0]||'?')[0]+(n[1]?n[1][0]:'')).toUpperCase()}
+function nameOf(email){return cap(String(email||'').split('@')[0].split(/[._-]/)[0])}
+function roleChip(role){return el('span',{class:C.role+' '+(role==='superadmin'?C.roleSuper:C.roleOther),text:role})}
+function pill(kind,text){return el('span',{class:C.pill+' '+C.status[kind],text:text})}
+function selectBox(select){return el('span',{class:C.selectWrap},[select,el('span',{class:C.selectIcon,html:ICON.chev})])}
+function roleOptions(select,selected){select.textContent='';['viewer','editor','manager','custom'].forEach(function(r){var o=el('option',{value:r,text:cap(r)});if(r===selected)o.selected=true;select.appendChild(o)})}
+function permBoxes(box,checked){box.textContent='';me.allPermissions.forEach(function(p){var c=el('input',{type:'checkbox',value:p,class:C.check});c.checked=checked.indexOf(p)>=0;if(!can(p))c.disabled=true;box.appendChild(el('label',{class:C.permLabel},[c,el('span',{text:LABELS[p]})]))})}
+function chosen(box){return $$('input:checked',box).map(function(c){return c.value})}
+function say(node,kind,text){node.className=kind==='ok'?C.savedOk:kind==='bad'?C.savedBad:C.saved;node.textContent=text}
+function toast(text,bad){var t=el('div',{class:bad?C.toastBad:C.toast,role:'status'},[el('span',{html:bad?ICON.alert:ICON.check}),text]);$('toasts').appendChild(t);setTimeout(function(){t.remove()},4000)}
+function emptyState(title,text){return el('div',{class:C.empty},[el('h3',{class:C.emptyTitle,text:title}),el('p',{class:C.emptyText,text:text})])}
 
-// ---- start ----
+// ---- confirmation modal ----
+function confirmBox(o){
+  var d=$('confirm');$('confirm-title').textContent=o.title;$('confirm-text').textContent=o.text;
+  $('confirm-ok').textContent=o.ok||'Confirm';$('confirm-ok').className=o.danger?C.danger:C.primary;
+  $('confirm-icon').className='grid size-11 place-items-center rounded-full '+(o.danger?'bg-[#fde4e4] text-[#a10002]':'bg-[#eef1ff] text-navy');
+  $('confirm-icon').innerHTML=o.danger?ICON.alert:ICON.shield;
+  return new Promise(function(resolve){pending=resolve;d.returnValue='';d.showModal();$('confirm-cancel').focus()});
+}
+$('confirm').addEventListener('close',function(){var r=pending;pending=null;if(r)r($('confirm').returnValue==='ok')});
+$('confirm').addEventListener('click',function(e){if(e.target===this)this.close('cancel')});
+
+// ---- sign-in slideshow ----
+(function(){
+  var imgs=$$('#slides img'),dots=$('slide-dots'),i=0,timer=null;
+  if(!imgs.length)return;
+  imgs.forEach(function(_,n){var d=el('button',{type:'button',class:C.dot,'aria-label':'Photograph '+(n+1),'aria-current':String(n===0)});d.onclick=function(){show(n);restart()};dots.appendChild(d)});
+  function show(n){imgs[i].className=C.slide;dots.children[i].setAttribute('aria-current','false');i=n;imgs[i].className=C.slideOn;dots.children[i].setAttribute('aria-current','true');$('slide-caption').textContent=CAPTIONS[i]||''}
+  function restart(){clearInterval(timer);if(!reduce)timer=setInterval(function(){if(!document.hidden&&!$('auth').hidden)show((i+1)%imgs.length)},6000)}
+  show(0);restart();
+})();
+$$('[data-reveal]').forEach(function(b){b.onclick=function(){var i=$(b.getAttribute('data-reveal'));var showing=i.type==='password';i.type=showing?'text':'password';b.textContent=showing?'Hide':'Show';b.setAttribute('aria-label',showing?'Hide password':'Show password')}});
+
+// ---- views ----
+function view(name){var app=name==='app';$('auth').hidden=app;$('v-app').hidden=!app;['login','forgot','invite'].forEach(function(v){$('v-'+v).hidden=v!==name})}
 function start(){
   var m=location.hash.match(/invite=([A-Za-z0-9_-]+)/);
   if(m){inviteToken=m[1];history.replaceState(null,'',location.pathname);return openInvite()}
-  api('/api/admin/me').then(function(b){if(b.status===200){me=b;enterApp()}else{view('login');if(b.status===503)$('login-error').textContent=b.error;$('login-email').focus()}})
+  api('/api/admin/me').then(function(b){if(b.status===200){me=b;enterApp()}else{stopRefresh();view('login');if(b.status===503)$('login-error').textContent=b.error;$('login-email').focus()}})
 }
-function enterApp(){view('app');$('who').textContent=me.email+' · '+me.role;$('tab-team').hidden=!can('team.manage');showTab('requests')}
-function showTab(t){$('tab-requests').setAttribute('aria-selected',t==='requests');$('tab-team').setAttribute('aria-selected',t==='team');$('p-requests').hidden=t!=='requests';$('p-team').hidden=t!=='team';if(t==='requests')loadRequests();else loadTeam()}
-$('tab-requests').onclick=function(){showTab('requests')};
-$('tab-team').onclick=function(){showTab('team')};
+function enterApp(){
+  view('app');stats=null;
+  $('avatar').textContent=initials(me.email);$('profile-name').textContent=me.email;$('profile-role').textContent=me.role;
+  var who=$('who');who.textContent='';
+  who.appendChild(el('span',{class:C.avatar,text:initials(me.email)}));
+  who.appendChild(el('span',{class:'min-w-0'},[el('span',{class:'block truncate text-sm font-semibold',text:me.email}),el('span',{class:'mt-1 block'},[roleChip(me.role)])]));
+  $('tab-team').hidden=!can('team.manage');$('nav-admin').hidden=!can('team.manage');
+  var viewing=can('requests.view');$('inbox-btn').hidden=!viewing;$('search-wrap').hidden=!viewing;
+  buildStatusNav();applyPrefs();
+  go(viewing?prefs.home:'overview');
+  loadStats();startRefresh();
+}
+function go(page,status){
+  current=page;closeMenus();closeNav();
+  if(page==='requests'){state.status=status||'';state.page=1}
+  ['overview','requests','team','profile','settings'].forEach(function(p){$('p-'+p).hidden=p!==page});
+  $$('[data-nav]',$('sidebar')).forEach(function(b){var on=b.getAttribute('data-nav')===page&&(page!=='requests'||(b.getAttribute('data-status')||'')===state.status);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+  $('page-title').textContent=page==='requests'?(state.status?cap(state.status)+' requests':'All requests'):TITLES[page];
+  $('page-sub').textContent=SUBS[page];
+  if(page==='overview')renderOverview();
+  if(page==='requests')loadRequests();
+  if(page==='team')loadTeam();
+  if(page==='profile')renderProfile();
+  if(page==='settings')renderSettings();
+  window.scrollTo(0,0);
+}
+$$('[data-nav]').forEach(function(b){b.onclick=function(){go(b.getAttribute('data-nav'),b.getAttribute('data-status')||'')}});
+$$('[data-goto]').forEach(function(b){b.onclick=function(){go('requests',b.getAttribute('data-goto'))}});
+$('refresh').onclick=function(){loadStats();go(current,state.status)};
 
-// ---- login / logout ----
-$('v-login').onsubmit=function(e){e.preventDefault();$('login-error').textContent='';api('/api/admin/login','POST',{email:$('login-email').value,password:$('login-password').value}).then(function(b){if(b.ok){$('login-password').value='';start()}else $('login-error').textContent=b.error||'Could not sign in.'})};
-$('logout').onclick=function(){api('/api/admin/logout','POST').then(function(){me=null;view('login')})};
+// ---- sidebar drawer and menus ----
+function closeNav(){$('sidebar').setAttribute('data-open','false');$('scrim').hidden=true}
+$('nav-open').onclick=function(){$('sidebar').setAttribute('data-open','true');$('scrim').hidden=false;$('nav-close').focus()};
+$('nav-close').onclick=closeNav;$('scrim').onclick=closeNav;
+function closeMenus(){[['inbox-btn','inbox'],['profile-btn','profile-menu']].forEach(function(p){$(p[1]).hidden=true;$(p[0]).setAttribute('aria-expanded','false')})}
+function toggleMenu(btn,menu){var opening=menu.hidden;closeMenus();if(opening){menu.hidden=false;btn.setAttribute('aria-expanded','true');var first=menu.querySelector('button');if(first)first.focus()}}
+$('inbox-btn').onclick=function(e){e.stopPropagation();toggleMenu(this,$('inbox'))};
+$('profile-btn').onclick=function(e){e.stopPropagation();toggleMenu(this,$('profile-menu'))};
+document.addEventListener('click',function(e){if(!e.target.closest('#inbox,#profile-menu'))closeMenus()});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!$('confirm').open){closeMenus();closeNav()}});
+$('inbox-all').onclick=function(){go('requests','new')};
+
+// ---- sign in / out ----
+$('v-login').onsubmit=function(e){e.preventDefault();var btn=this.querySelector('[type=submit]');$('login-error').className=C.alert;$('login-error').textContent='';
+  if(!$('login-email').value||!$('login-password').value){$('login-error').textContent='Enter your email and password.';return}
+  busy(btn,true);api('/api/admin/login','POST',{email:$('login-email').value,password:$('login-password').value}).then(function(b){busy(btn,false);if(b.ok){$('login-password').value='';start()}else{$('login-error').textContent=b.error||'Could not sign in.';$('login-password').select()}})};
+$('logout').onclick=function(){closeMenus();confirmBox({title:'Sign out?',text:'You will need your email and password to sign back in.',ok:'Sign out',danger:true}).then(function(yes){if(!yes)return;api('/api/admin/logout','POST').then(function(){me=null;open={};stopRefresh();view('login')})})};
 
 // ---- forgot password ----
 $('to-forgot').onclick=function(){view('forgot');$('forgot-step1').hidden=false;$('forgot-step2').hidden=true;$('forgot-error').textContent='';$('forgot-email').value=$('login-email').value;$('forgot-email').focus()};
 $('forgot-back').onclick=function(){view('login')};
-$('forgot-send').onclick=function(){var b0=this;busy(b0,true);$('forgot-error').textContent='';api('/api/admin/password/forgot','POST',{email:$('forgot-email').value}).then(function(b){busy(b0,false);if(b.sent){$('forgot-step1').hidden=true;$('forgot-step2').hidden=false;$('forgot-code').focus()}else $('forgot-error').textContent=b.error||'Could not send the code.'})};
-$('forgot-reset').onclick=function(){var b0=this;busy(b0,true);$('forgot-error').textContent='';api('/api/admin/password/reset','POST',{email:$('forgot-email').value,code:$('forgot-code').value,password:$('forgot-password').value}).then(function(b){busy(b0,false);if(b.ok){view('login');$('login-email').value=$('forgot-email').value;$('login-error').textContent='Password changed. Sign in with your new password.'}else $('forgot-error').textContent=b.error||'Could not reset the password.'})};
+$('forgot-send').onclick=function(){var b0=this;$('forgot-error').textContent='';if(!$('forgot-email').value){$('forgot-error').textContent='Enter your admin email.';return}busy(b0,true);api('/api/admin/password/forgot','POST',{email:$('forgot-email').value}).then(function(b){busy(b0,false);if(b.sent){$('forgot-step1').hidden=true;$('forgot-step2').hidden=false;$('forgot-code').focus()}else $('forgot-error').textContent=b.error||'Could not send the code.'})};
+$('forgot-reset').onclick=function(){var b0=this;busy(b0,true);$('forgot-error').textContent='';api('/api/admin/password/reset','POST',{email:$('forgot-email').value,code:$('forgot-code').value,password:$('forgot-password').value}).then(function(b){busy(b0,false);if(b.ok){view('login');$('login-email').value=$('forgot-email').value;$('login-error').className=C.alertOk;$('login-error').textContent='Password changed. Sign in with your new password.';$('login-password').focus()}else $('forgot-error').textContent=b.error||'Could not reset the password.'})};
 
 // ---- invite ----
-function openInvite(){view('invite');$('invite-step1').hidden=false;$('invite-step2').hidden=true;api('/api/admin/invite/check','POST',{token:inviteToken}).then(function(b){if(b.email){$('invite-for').textContent='Invited: '+b.email+' as '+b.role;$('invite-password').focus()}else{$('invite-for').textContent='';$('invite-step1').hidden=true;$('invite-error').textContent=b.error||'This invite link is not valid.'}})}
-function sendInviteCode(btn){$('invite-error').textContent='';if($('invite-password').value!==$('invite-confirm').value){$('invite-error').textContent='The passwords do not match.';return}busy(btn,true);api('/api/admin/invite/accept','POST',{token:inviteToken,password:$('invite-password').value}).then(function(b){busy(btn,false);if(b.sent){$('invite-step1').hidden=true;$('invite-step2').hidden=false;$('invite-code').focus()}else $('invite-error').textContent=b.error||'Could not send the code.'})}
+function openInvite(){view('invite');$('invite-step1').hidden=false;$('invite-step2').hidden=true;$('invite-for').textContent='Checking your invite…';api('/api/admin/invite/check','POST',{token:inviteToken}).then(function(b){if(b.email){$('invite-for').textContent='Invited: '+b.email+' as '+b.role;$('invite-password').focus()}else{$('invite-for').textContent='';$('invite-step1').hidden=true;$('invite-error').textContent=b.error||'This invite link is not valid.'}})}
+function sendInviteCode(btn){$('invite-error').textContent='';if($('invite-password').value!==$('invite-confirm').value){$('invite-error').textContent='The passwords do not match.';return}busy(btn,true);api('/api/admin/invite/accept','POST',{token:inviteToken,password:$('invite-password').value}).then(function(b){busy(btn,false);if(b.sent){$('invite-step1').hidden=true;$('invite-step2').hidden=false;$('invite-code').value='';$('invite-code').focus()}else $('invite-error').textContent=b.error||'Could not send the code.'})}
 $('invite-accept').onclick=function(){sendInviteCode(this)};
 $('invite-resend').onclick=function(){sendInviteCode(this)};
 $('invite-verify').onclick=function(){var b0=this;busy(b0,true);$('invite-error').textContent='';api('/api/admin/invite/verify','POST',{token:inviteToken,code:$('invite-code').value}).then(function(b){busy(b0,false);if(b.ok){inviteToken='';start()}else $('invite-error').textContent=b.error||'Could not create the account.'})};
 
-// ---- requests ----
-function field(label,value,href){if(!value)return null;return el('div',{},[el('b',{text:label+': '}),href?el('a',{href:href,text:value}):value])}
-function requestCard(r){
-  var title=el('h3',{text:r.full_name});
-  title.appendChild(el('span',{class:'badge',text:r.status}));
-  if(r.action_clicked)title.appendChild(el('span',{class:'badge warn',text:'Clicked '+r.action_clicked}));
-  if(!r.email_sent)title.appendChild(el('span',{class:'badge warn',text:'Email not sent'}));
-  var created=new Date(r.created_at).toLocaleString('en-US',{timeZone:'America/Chicago'});
-  var card=el('article',{class:'card'},[title,el('div',{class:'meta',text:created+' · '+r.request_type_label}),
-    el('div',{class:'grid'},[field('Phone',r.phone,'tel:'+r.phone),field('Email',r.email,'mailto:'+r.email),field('Service',r.service_name),field('Vehicle',r.vehicle),field('Location',r.location),field('Preferred date',r.preferred_date)]),
-    r.message?el('p',{class:'msg',text:r.message}):null]);
-  var controls=el('div',{class:'edit'});var status=el('span',{class:'muted',role:'status'});
-  if(can('requests.edit')){
-    var select=el('select',{'aria-label':'Status for '+r.full_name});
-    state.statuses.forEach(function(s){var o=el('option',{value:s,text:s});if(s===r.status)o.selected=true;select.appendChild(o)});
-    var notes=el('textarea',{'aria-label':'Notes for '+r.full_name,maxlength:'2000',placeholder:'Notes'});notes.value=r.notes||'';
-    var save=el('button',{text:'Save'});
-    save.onclick=function(){busy(save,true);status.textContent='';api('/api/admin/requests/'+r.id,'PATCH',{status:select.value,notes:notes.value}).then(function(b){busy(save,false);if(b.status===401)return start();status.textContent=b.row?'Saved':(b.error||'Could not save')})};
-    controls.appendChild(select);controls.appendChild(notes);controls.appendChild(save);
-  }else if(r.notes)card.appendChild(el('p',{class:'msg',text:'Notes: '+r.notes}));
-  if(can('requests.delete')){
-    var del=el('button',{class:'quiet',text:'Delete'});
-    del.onclick=function(){if(!confirm('Delete the request from '+r.full_name+'? This cannot be undone.'))return;api('/api/admin/requests/'+r.id,'DELETE').then(function(b){if(b.ok)loadRequests();else status.textContent=b.error||'Could not delete'})};
-    controls.appendChild(del);
-  }
-  controls.appendChild(status);card.appendChild(controls);return card;
-}
-function loadRequests(){
-  $('app-error').textContent='';
-  if(!can('requests.view')){$('list').textContent='';$('app-error').textContent='Your account cannot view requests yet. Ask the superadmin for access.';return}
-  api('/api/admin/requests?page='+state.page+(state.status?'&status='+state.status:'')).then(function(b){
+// ---- stats, inbox and auto-refresh ----
+function buildStatusNav(){var box=$('nav-statuses');box.textContent='';STATUSES.forEach(function(s){var b=el('button',{class:C.navItem,'data-nav':'requests','data-status':s,id:'nav-status-'+s},[el('span',{class:C.navDot+' '+C.bar[s]}),el('span',{text:cap(s)}),el('span',{class:s==='new'?C.navCountHot:C.navCount,'data-count':s,hidden:''})]);b.onclick=function(){go('requests',s)};box.appendChild(b)})}
+function loadStats(){
+  if(!can('requests.view'))return;
+  api('/api/admin/stats').then(function(b){
     if(b.status===401)return start();
-    if(!b.rows){$('app-error').textContent=b.error||'Could not load requests.';return}
-    state.statuses=b.statuses;state.total=b.total||0;state.pageSize=b.pageSize;
-    var sel=$('status');if(sel.options.length===1)b.statuses.forEach(function(s){sel.appendChild(el('option',{value:s,text:s}))});
-    var list=$('list');list.textContent='';
-    if(!b.rows.length)list.appendChild(el('p',{class:'muted',text:'No requests here yet.'}));
-    b.rows.forEach(function(r){list.appendChild(requestCard(r))});
-    $('count').textContent=state.total+' request'+(state.total===1?'':'s');
-    $('prev').disabled=state.page<=1;$('next').disabled=state.page*state.pageSize>=state.total;
+    if(!b.counts)return;stats=b;
+    $$('[data-count]').forEach(function(n){var k=n.getAttribute('data-count');var v=k==='total'?b.total:b.counts[k];n.textContent=v||'';n.hidden=!v});
+    var badge=$('inbox-badge');badge.textContent=b.counts.new>99?'99+':b.counts.new;badge.hidden=!b.counts.new;
+    $('inbox-btn').setAttribute('aria-label',b.counts.new?b.counts.new+' new requests':'No new requests');
+    $('inbox-count').textContent=b.counts.new+' waiting';
+    var list=$('inbox-list');list.textContent='';
+    if(!b.latestNew.length)list.appendChild(el('p',{class:'px-3 py-6 text-center text-sm text-muted',text:'You are all caught up.'}));
+    b.latestNew.forEach(function(r){var i=el('button',{class:C.inboxItem},[el('span',{class:C.avatar+' size-8 text-xs',text:initials(r.full_name)}),el('span',{class:'min-w-0 flex-1'},[el('span',{class:'flex items-center justify-between gap-2'},[el('span',{class:'truncate text-sm font-semibold',text:r.full_name}),el('span',{class:'shrink-0 text-xs text-muted',text:ago(r.created_at)})]),el('span',{class:'block truncate text-[13px] text-muted',text:r.service_name+(r.request_type==='urgent'?' · Urgent':'')})])]);i.onclick=function(){openRequest(r)};list.appendChild(i)});
+    if(current==='overview')renderOverview();
   });
 }
-$('status').onchange=function(e){state.status=e.target.value;state.page=1;loadRequests()};
-$('refresh').onclick=loadRequests;
+function openRequest(r){open={};open[r.id]=true;go('requests',r.status)}
+function startRefresh(){stopRefresh();if(prefs.refresh)refreshTimer=setInterval(function(){if(!document.hidden)loadStats()},60000)}
+function stopRefresh(){clearInterval(refreshTimer);refreshTimer=null}
+
+// ---- overview ----
+function statCard(o){var b=el('button',{class:C.stat,type:'button'},[el('span',{class:'flex items-center justify-between gap-2'},[el('span',{class:'text-[13px] font-semibold text-muted',text:o.label}),el('span',{class:C.statIcon+' '+o.tone,html:o.icon})]),el('span',{},[el('span',{class:'block font-display text-3xl font-semibold tracking-[-0.02em]',text:String(o.value)}),el('span',{class:'mt-1 block text-[13px] text-muted',text:o.hint})])]);b.onclick=o.go;return b}
+function renderOverview(){
+  var h=Number(fmt(new Date(),{hour:'numeric',hour12:false}));
+  $('greeting').textContent=(h<12?'Good morning':h<18?'Good afternoon':'Good evening')+(me?', '+nameOf(me.email):'');
+  $('today').textContent=fmt(new Date(),{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+  var locked=!can('requests.view');$('overview-locked').hidden=!locked;$('overview-body').hidden=locked;
+  if(locked){$('overview-locked').textContent='';$('overview-locked').appendChild(el('div',{class:C.card},[emptyState('No access to requests yet','Your account is set up, but it cannot view requests. Ask the superadmin to give you access.')]));return}
+  if(!stats){$('stats').textContent='';for(var k=0;k<4;k++)$('stats').appendChild(el('div',{class:C.skelBar+' h-[132px] rounded-2xl'}));return}
+  var c=stats.counts;$('stats').textContent='';
+  [{label:'New',value:c.new,hint:'Waiting for a first call',icon:ICON.inbox,tone:'bg-[#e7ebff] text-royal',go:function(){go('requests','new')}},
+   {label:'Urgent',value:stats.urgent,hint:'New and marked urgent',icon:ICON.bolt,tone:'bg-[#fde4e4] text-signal',go:function(){go('requests','new')}},
+   {label:'Booked',value:c.booked,hint:'Confirmed with the customer',icon:ICON.calendar,tone:'bg-[#ddf4e6] text-[#0b6b34]',go:function(){go('requests','booked')}},
+   {label:'All requests',value:stats.total,hint:'Everything received',icon:ICON.grid,tone:'bg-[#eef1ff] text-navy',go:function(){go('requests','')}}].forEach(function(o){$('stats').appendChild(statCard(o))});
+  var att=$('attention');att.textContent='';
+  if(!stats.latestNew.length)att.appendChild(emptyState('All caught up','Nothing is waiting. New website requests appear here first.'));
+  stats.latestNew.forEach(function(r){var b=el('button',{class:C.attention},[el('span',{class:C.avatar,text:initials(r.full_name)}),el('span',{class:'min-w-0 flex-1'},[el('span',{class:C.main,text:r.full_name}),el('span',{class:C.sub,text:r.service_name+' · '+r.vehicle})]),r.request_type==='urgent'?el('span',{class:C.flag,text:'Urgent'}):null,el('span',{class:'hidden shrink-0 text-[13px] text-muted sm:block',text:ago(r.created_at)})]);b.onclick=function(){openRequest(r)};att.appendChild(b)});
+  var bar=$('pipeline-bar'),pl=$('pipeline');bar.textContent='';pl.textContent='';
+  STATUSES.forEach(function(s){var v=c[s]||0,pct=stats.total?v/stats.total*100:0;if(v){var seg=el('span',{class:C.bar[s]+' h-full'});seg.style.width=pct+'%';bar.appendChild(seg)}
+    var b=el('button',{class:'flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-canvas'},[el('span',{class:C.navDot+' '+C.bar[s]}),el('span',{class:'flex-1 font-medium capitalize',text:s}),el('span',{class:'font-semibold',text:String(v)}),el('span',{class:'w-12 text-right text-[13px] text-muted',text:Math.round(pct)+'%'})]);b.onclick=function(){go('requests',s)};pl.appendChild(el('li',{},[b]))});
+}
+
+// ---- requests ----
+function shortType(r){return (r.request_type_label||'').replace(/^Request a Service:\\s*/,'').replace(/^Request an?\\s*/,'')}
+function fact(label,value){if(!value)return null;return el('div',{},[el('dt',{class:C.dt,text:label}),el('dd',{class:C.dd},[value])])}
+function requestItem(r){
+  var isOpen=!!open[r.id];
+  var item=el('article',{class:'border-b border-line last:border-b-0'});
+  var row=el('button',{class:C.rqRow+(isOpen?' '+C.rqOpen:''),type:'button','aria-expanded':String(isOpen)},[
+    el('span',{class:C.cStatus},[pill(r.status,r.status)]),
+    el('span',{class:C.cName},[el('span',{class:C.main,text:r.full_name}),el('span',{class:C.sub+(r.request_type==='urgent'?' font-semibold text-signal!':''),text:shortType(r)})]),
+    el('span',{class:C.cWide},[el('span',{class:C.main,text:r.service_name}),el('span',{class:C.sub,text:r.vehicle})]),
+    el('span',{class:C.cWide},[el('span',{class:C.sub,text:r.location})]),
+    el('span',{class:C.cTime},[el('span',{class:C.sub,text:fmt(r.created_at)})]),
+    el('span',{class:C.chev+(isOpen?' rotate-180':''),html:ICON.chev})]);
+  row.onclick=function(){open[r.id]=!open[r.id];var fresh=requestItem(r);item.replaceWith(fresh);fresh.querySelector('button').focus()};
+  item.appendChild(row);
+  if(!isOpen)return item;
+  var flags=el('div',{class:'mt-3 flex flex-wrap gap-1.5'});
+  if(r.action_clicked)flags.appendChild(el('span',{class:C.flag,text:'Customer clicked '+r.action_clicked+' in their email'}));
+  if(!r.email_sent)flags.appendChild(el('span',{class:C.flag,text:'Team email was not sent'}));
+  var info=el('div',{},[
+    el('dl',{class:C.facts},[
+      fact('Phone',el('a',{class:C.contact,href:'tel:'+r.phone,html:ICON.phone},[r.phone])),
+      fact('Email',el('a',{class:C.contact,href:'mailto:'+r.email,html:ICON.mail},[r.email])),
+      fact('Request type',r.request_type_label),
+      fact('Service',r.service_name),
+      fact('Vehicle',r.vehicle),
+      fact('Location',r.location),
+      fact('Preferred date',r.preferred_date?fmt(r.preferred_date+'T12:00:00Z',{weekday:'short',month:'short',day:'numeric',year:'numeric'}):''),
+      fact('Received',fmt(r.created_at,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))]),
+    flags.children.length?flags:null,
+    r.message?el('p',{class:C.message,text:r.message}):null]);
+  var editor=el('div',{class:'flex flex-col gap-3'});var status=el('span',{class:C.saved,role:'status'});
+  var actions=el('div',{class:'flex flex-wrap items-center gap-2'});
+  if(can('requests.edit')){
+    var select=el('select',{class:C.select,'aria-label':'Status for '+r.full_name});
+    STATUSES.forEach(function(s){var o=el('option',{value:s,text:cap(s)});if(s===r.status)o.selected=true;select.appendChild(o)});
+    var notes=el('textarea',{class:C.textarea,'aria-label':'Team notes for '+r.full_name,maxlength:'2000',placeholder:'Team notes, e.g. called, booked for Tuesday 9am'});notes.value=r.notes||'';
+    var save=el('button',{class:C.primary,type:'button',text:'Save changes'});
+    save.onclick=function(){busy(save,true);say(status,'','Saving…');api('/api/admin/requests/'+r.id,'PATCH',{status:select.value,notes:notes.value}).then(function(b){busy(save,false);if(b.status===401)return start();if(b.row){Object.assign(r,b.row);say(status,'','');toast('Saved changes for '+r.full_name);var p=row.querySelector('span span');p.className=C.pill+' '+C.status[r.status];p.textContent=r.status;loadStats()}else say(status,'bad',b.error||'Could not save')})};
+    editor.appendChild(el('h3',{class:'text-sm font-semibold',text:'Update'}));
+    editor.appendChild(el('label',{class:'block'},[el('span',{class:C.label,text:'Status'}),selectBox(select)]));
+    editor.appendChild(el('label',{class:'block'},[el('span',{class:C.label,text:'Team notes'}),notes]));
+    actions.appendChild(save);
+  }else if(r.notes){editor.appendChild(el('h3',{class:'text-sm font-semibold',text:'Team notes'}));editor.appendChild(el('p',{class:C.message+' mt-0!',text:r.notes}))}
+  if(can('requests.delete')){
+    var del=el('button',{class:C.dangerSoft,type:'button',text:'Delete request'});
+    del.onclick=function(){confirmBox({title:'Delete this request?',text:'The request from '+r.full_name+' will be removed for everyone. This cannot be undone.',ok:'Delete request',danger:true}).then(function(yes){if(!yes)return;busy(del,true);api('/api/admin/requests/'+r.id,'DELETE').then(function(b){busy(del,false);if(b.ok){delete open[r.id];toast('Request deleted');loadRequests();loadStats()}else say(status,'bad',b.error||'Could not delete')})})};
+    actions.appendChild(del);
+  }
+  if(actions.children.length)editor.appendChild(actions);
+  editor.appendChild(status);
+  item.appendChild(el('div',{class:C.detail},[info,editor]));
+  return item;
+}
+function skeleton(){var list=$('list');list.textContent='';for(var i=0;i<4;i++)list.appendChild(el('div',{class:C.skel,'aria-hidden':'true'},[1,2,3,4,5].map(function(){return el('span',{class:C.skelBar})})))}
+function loadRequests(){
+  $('app-error').textContent='';
+  if(!can('requests.view')){$('list').textContent='';$('list').appendChild(emptyState('No access to requests yet','Your account is set up, but it cannot view requests. Ask the superadmin to give you access.'));$('count').textContent='';$('prev').hidden=$('next').hidden=true;return}
+  skeleton();
+  api('/api/admin/requests?page='+state.page+(state.status?'&status='+state.status:'')+(state.q?'&q='+encodeURIComponent(state.q):'')).then(function(b){
+    if(b.status===401)return start();
+    var list=$('list');list.textContent='';
+    if(!b.rows){$('app-error').textContent=b.error||'Could not load requests.';return}
+    state.total=b.total||0;state.pageSize=b.pageSize;
+    if(!b.rows.length)list.appendChild(state.q?emptyState('No matches for “'+state.q+'”','Try a name, phone number, vehicle or ZIP code.'):emptyState(state.status?'No '+state.status+' requests':'No requests yet',state.status?'Pick another status in the sidebar to see the rest.':'New requests from the website form appear here as soon as customers send them.'));
+    b.rows.forEach(function(r){list.appendChild(requestItem(r))});
+    $('count').textContent=state.total+' request'+(state.total===1?'':'s')+(state.q?' matching “'+state.q+'”':'');
+    var pages=Math.max(1,Math.ceil(state.total/state.pageSize));
+    $('page-label').textContent=pages>1?'Page '+state.page+' of '+pages:'';
+    $('prev').hidden=$('next').hidden=pages<=1;
+    $('prev').disabled=state.page<=1;$('next').disabled=state.page>=pages;
+  });
+}
+var searchTimer=null;
+function onSearch(e){var v=e.target.value;$('search').value=v;$('search-mobile').value=v;clearTimeout(searchTimer);searchTimer=setTimeout(function(){var q=v.trim();if(current!=='requests'){go('requests','')}state.q=q;state.page=1;loadRequests()},300)}
+$('search').addEventListener('input',onSearch);$('search-mobile').addEventListener('input',onSearch);
 $('prev').onclick=function(){state.page--;loadRequests()};
 $('next').onclick=function(){state.page++;loadRequests()};
 
 // ---- team ----
-function syncNewPerms(){var custom=$('new-role').value==='custom';$('new-perms').hidden=!custom;if(custom&&!$('new-perms').children.length)permBoxes($('new-perms'),['requests.view'])}
-$('new-role').onchange=syncNewPerms;
-$('invite-form').onsubmit=function(e){e.preventDefault();var btn=this.querySelector('button');busy(btn,true);$('invite-note').textContent='';$('team-error').textContent='';
+function syncNewRole(){var role=$('new-role').value;$('role-help').textContent=ROLE_HELP[role];var custom=role==='custom';$('new-perms').hidden=!custom;if(custom&&!$('new-perms').children.length)permBoxes($('new-perms'),['requests.view'])}
+$('new-role').onchange=syncNewRole;
+$('invite-form').onsubmit=function(e){e.preventDefault();var btn=this.querySelector('[type=submit]');$('invite-note').textContent='';$('team-error').textContent='';
+  if(!$('new-email').value){$('team-error').textContent='Enter the email address to invite.';$('new-email').focus();return}
+  busy(btn,true);
   api('/api/admin/team/invites','POST',{email:$('new-email').value,role:$('new-role').value,permissions:chosen($('new-perms'))}).then(function(b){busy(btn,false);
-    if(b.invite){$('new-email').value='';$('invite-note').textContent=b.emailed?'Invite sent to '+b.invite.email+'.':'';if(!b.emailed){$('invite-note').textContent='The email could not be sent. Copy this link and send it yourself:';$('invite-note').appendChild(el('div',{class:'copy',text:b.link}))}loadTeam(true)}
+    if(b.invite){$('new-email').value='';if(b.emailed){$('invite-note').className=C.alertOk;$('invite-note').textContent='Invite sent to '+b.invite.email+'.'}else{$('invite-note').className=C.alertInfo;$('invite-note').textContent='The email could not be sent. Copy this link and send it to them yourself:';$('invite-note').appendChild(el('div',{class:C.copy,text:b.link}))}loadTeam(true)}
     else $('team-error').textContent=b.error||'Could not send the invite.'})};
-function userCard(u,myId){
-  var title=el('h3',{text:u.email});
-  title.appendChild(el('span',{class:'badge',text:u.role}));
-  title.appendChild(el('span',{class:'badge '+(u.active?'ok':'warn'),text:u.active?'Active':'Deactivated'}));
-  var meta=el('div',{class:'meta',text:'Permissions: '+(u.permissions.map(function(p){return LABELS[p]}).join(', ')||'none')+' · Last sign-in: '+(u.last_login_at?new Date(u.last_login_at).toLocaleString('en-US',{timeZone:'America/Chicago'}):'never')});
-  var card=el('article',{class:'card'},[title,meta]);
-  if(u.role==='superadmin'||u.id===myId)return card;
-  var role=el('select',{'aria-label':'Role for '+u.email});roleOptions(role,u.role);
-  var box=el('div',{class:'perms',hidden:u.role!=='custom'?'':false});permBoxes(box,u.permissions);
+function access(u){return u.role==='superadmin'?'Full access':(u.permissions.map(function(p){return LABELS[p]}).join(', ')||'No access')}
+function memberRow(u,myId){
+  var row=el('article',{class:C.member},[
+    el('div',{class:'flex min-w-0 items-center gap-3'},[el('span',{class:C.avatar,text:initials(u.email)}),el('span',{class:'min-w-0'},[el('span',{class:C.main,text:u.email}),el('span',{class:'mt-1 flex items-center gap-1.5 text-[13px] text-muted'},[roleChip(u.role),u.id===myId?'You':''])])]),
+    el('div',{},[el('span',{class:C.labelSm,text:'Access: '}),el('span',{class:'text-[13px] text-muted',text:access(u)})]),
+    el('div',{},[pill(u.active?'active':'off',u.active?'Active':'Deactivated')]),
+    el('div',{},[el('span',{class:C.labelSm,text:'Last sign-in: '}),el('span',{class:'text-[13px] text-muted',text:u.last_login_at?fmt(u.last_login_at):'Never'})])]);
+  if(u.role==='superadmin'||u.id===myId){row.appendChild(el('div',{class:C.memberNote,text:u.role==='superadmin'?'Owner account':'Your account'}));return row}
+  var status=el('span',{class:C.saved,role:'status'});
+  var role=el('select',{class:C.select+' min-h-9 min-w-[124px] py-1.5','aria-label':'Role for '+u.email});roleOptions(role,u.role);
+  var box=el('div',{class:C.perms,hidden:u.role!=='custom'?'':false});permBoxes(box,u.permissions);
   role.onchange=function(){box.hidden=role.value!=='custom'};
-  var status=el('span',{class:'muted',role:'status'});
-  var save=el('button',{text:'Save role'});
-  save.onclick=function(){busy(save,true);api('/api/admin/team/users/'+u.id,'PATCH',{role:role.value,permissions:chosen(box)}).then(function(b){busy(save,false);if(b.user)loadTeam();else status.textContent=b.error||'Could not save'})};
-  var toggle=el('button',{class:'quiet',text:u.active?'Deactivate':'Reactivate'});
-  toggle.onclick=function(){if(u.active&&!confirm('Deactivate '+u.email+'? They are signed out immediately.'))return;api('/api/admin/team/users/'+u.id,'PATCH',{active:!u.active}).then(function(b){if(b.user)loadTeam();else status.textContent=b.error||'Could not save'})};
-  card.appendChild(el('div',{class:'edit'},[role,save,toggle,status]));card.appendChild(box);return card;
+  var save=el('button',{class:C.secondary+' '+C.small,type:'button',text:'Save role'});
+  save.onclick=function(){confirmBox({title:'Change access for '+u.email+'?',text:'They will have '+cap(role.value)+' access from their next click.',ok:'Change access'}).then(function(yes){if(!yes)return;busy(save,true);api('/api/admin/team/users/'+u.id,'PATCH',{role:role.value,permissions:chosen(box)}).then(function(b){busy(save,false);if(b.user){toast('Access updated for '+u.email);loadTeam()}else say(status,'bad',b.error||'Could not save')})})};
+  var toggle=el('button',{class:(u.active?C.dangerSoft:C.secondary)+' '+C.small,type:'button',text:u.active?'Deactivate':'Reactivate'});
+  toggle.onclick=function(){confirmBox(u.active?{title:'Deactivate '+u.email+'?',text:'They are signed out right away and cannot sign in until reactivated.',ok:'Deactivate',danger:true}:{title:'Reactivate '+u.email+'?',text:'They can sign in again with their existing password.',ok:'Reactivate'}).then(function(yes){if(!yes)return;busy(toggle,true);api('/api/admin/team/users/'+u.id,'PATCH',{active:!u.active}).then(function(b){busy(toggle,false);if(b.user){toast(u.active?u.email+' deactivated':u.email+' reactivated');loadTeam()}else say(status,'bad',b.error||'Could not save')})})};
+  row.appendChild(el('div',{class:C.memberActions},[selectBox(role),save,toggle,status]));row.appendChild(box);return row;
 }
 function loadTeam(keepNote){
   if(!keepNote)$('invite-note').textContent='';$('team-error').textContent='';
-  if(!$('new-role').options.length){roleOptions($('new-role'),'viewer');syncNewPerms()}
+  if(!$('new-role').options.length){roleOptions($('new-role'),'viewer');syncNewRole()}
   api('/api/admin/team').then(function(b){
     if(b.status===401)return start();
     if(!b.users){$('team-error').textContent=b.error||'Could not load the team.';return}
-    var users=$('users');users.textContent='';b.users.forEach(function(u){users.appendChild(userCard(u,b.me))});
-    var inv=$('invites');inv.textContent='';
-    if(!b.invites.length)inv.appendChild(el('p',{class:'muted',text:'No pending invites.'}));
-    b.invites.forEach(function(i){var revoke=el('button',{class:'quiet',text:'Cancel invite'});revoke.onclick=function(){api('/api/admin/team/invites/'+i.id,'DELETE').then(function(){loadTeam()})};
-      inv.appendChild(el('article',{class:'card'},[el('h3',{text:i.email},[]),el('div',{class:'meta',text:'Role: '+i.role+' · Expires '+new Date(i.expires_at).toLocaleDateString('en-US')}),revoke]))});
+    var users=$('users');users.textContent='';b.users.forEach(function(u){users.appendChild(memberRow(u,b.me))});
+    $('users-count').textContent=b.users.length;
+    var inv=$('invites');inv.textContent='';$('invites-count').textContent=b.invites.length||'';
+    if(!b.invites.length)inv.appendChild(emptyState('No pending invites','Invites you send appear here until the person creates their account or the link expires.'));
+    b.invites.forEach(function(i){var revoke=el('button',{class:C.secondary+' '+C.small,type:'button',text:'Cancel invite'});revoke.onclick=function(){confirmBox({title:'Cancel the invite for '+i.email+'?',text:'The link in their email will stop working.',ok:'Cancel invite',danger:true}).then(function(yes){if(!yes)return;busy(revoke,true);api('/api/admin/team/invites/'+i.id,'DELETE').then(function(){toast('Invite cancelled');loadTeam()})})};
+      inv.appendChild(el('article',{class:C.inviteItem},[el('span',{class:C.main,text:i.email}),el('span',{},[roleChip(i.role)]),el('span',{class:'text-[13px] text-muted',text:'Expires '+fmt(i.expires_at,{month:'short',day:'numeric'})}),revoke]))});
   });
 }
+
+// ---- profile ----
+function renderProfile(){
+  $('profile-avatar').textContent=initials(me.email);$('profile-email').textContent=me.email;
+  $('profile-chip').textContent='';$('profile-chip').appendChild(roleChip(me.role));
+  $('profile-since').textContent=me.createdAt?fmt(me.createdAt,{month:'long',day:'numeric',year:'numeric'}):'Not recorded';
+  $('profile-last').textContent=me.lastLoginAt?fmt(me.lastLoginAt,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Not recorded';
+  var p=$('profile-perms');p.textContent='';me.permissions.forEach(function(x){p.appendChild(el('span',{class:C.role+' '+C.roleOther+' normal-case',text:LABELS[x]}))});if(!me.permissions.length)p.textContent='No access yet';
+  var sup=me.role==='superadmin';$('password-fields').hidden=sup;$('password-error').textContent='';
+  $('password-help').textContent=sup?'The superadmin password is set in Netlify (ADMIN_PASSWORD_HASH). Create a new hash with npm run admin:hash and redeploy to change it.':'Other devices are signed out when you change it.';
+}
+$('password-form').onsubmit=function(e){e.preventDefault();var btn=this.querySelector('[type=submit]');$('password-error').textContent='';
+  if($('pw-new').value!==$('pw-confirm').value){$('password-error').textContent='The new passwords do not match.';return}
+  busy(btn,true);api('/api/admin/password/change','POST',{current:$('pw-current').value,password:$('pw-new').value}).then(function(b){busy(btn,false);if(b.ok){['pw-current','pw-new','pw-confirm'].forEach(function(i){$(i).value=''});toast('Password updated. Other devices were signed out.')}else $('password-error').textContent=b.error||'Could not change the password.'})};
+
+// ---- settings ----
+function applyPrefs(){$('list').setAttribute('data-compact',String(prefs.compact))}
+function renderSettings(){$('set-compact').checked=prefs.compact;$('set-refresh').checked=prefs.refresh;$('set-home').value=prefs.home}
+$('set-compact').onchange=function(){prefs.compact=this.checked;localStorage.setItem('tmi-admin-compact',prefs.compact?'1':'0');applyPrefs();toast(prefs.compact?'Compact rows on':'Compact rows off')};
+$('set-refresh').onchange=function(){prefs.refresh=this.checked;localStorage.setItem('tmi-admin-refresh',prefs.refresh?'1':'0');startRefresh();toast(prefs.refresh?'Auto-refresh on':'Auto-refresh off')};
+$('set-home').onchange=function(){prefs.home=this.value;localStorage.setItem('tmi-admin-home',prefs.home);toast('Start page saved')};
+$('revoke-others').onclick=function(){var b0=this;confirmBox({title:'Sign out other devices?',text:'Every other browser using your account is signed out. You stay signed in here.',ok:'Sign out others',danger:true}).then(function(yes){if(!yes)return;busy(b0,true);api('/api/admin/sessions/others','DELETE').then(function(b){busy(b0,false);if(b.ok)toast(b.signedOut?'Signed out '+b.signedOut+' other session'+(b.signedOut===1?'':'s'):'No other devices were signed in');else toast(b.error||'Could not sign out other devices',true)})})};
+
 start();
-})();`;
+})();`
+  .replace('__C__', JSON.stringify(C))
+  .replace('__ICON__', JSON.stringify(ICON))
+  .replace('__CAPTIONS__', captions);
 
 export function adminPage() {
   const nonce = randomBytes(16).toString('base64');
@@ -266,7 +711,11 @@ export function adminPage() {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#010b3d">
 <title>Admin | Total Mobile Install</title>
+<link rel="icon" href="/images/brand/favicon.png">
+<link rel="preload" href="/fonts/admin/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/admin/poppins-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style nonce="${nonce}">${styles}</style>
 </head>
 <body>${body}
@@ -278,7 +727,7 @@ export function adminPage() {
     headers: {
       ...securityHeaders,
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
     },
   });
 }

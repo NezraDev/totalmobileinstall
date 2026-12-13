@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import {
@@ -343,15 +344,38 @@ export function createContactHandler({
   };
 }
 
-export function startContactServer(env = process.env) {
-  const handle = createContactHandler({
+export async function startContactServer(env = process.env) {
+  const contact = createContactHandler({
     env: {
       ACTION_BASE_URL: `http://localhost:${env.PORT || 3001}`,
       ...env,
     },
   });
+  // Local only: also serve the admin page (in production a separate Netlify Function does this).
+  const { createAdminHandler } = await import('./admin.mjs');
+  const admin = createAdminHandler({ env });
+  const handle = (request, ip) => {
+    const path = new URL(request.url).pathname;
+    return path === '/admin' || path.startsWith('/api/admin/')
+      ? admin(request, ip)
+      : contact(request, ip);
+  };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://contact.internal');
+    // Local only: the photos, icon and fonts the admin page uses (Netlify serves these in production).
+    const asset = url.pathname.match(/^\/((?:images\/(?:brand|services)|fonts\/admin)\/[\w.-]+\.(webp|png|woff2))$/);
+    if (asset && req.method === 'GET') {
+      try {
+        const file = await readFile(new URL(`../public/${asset[1]}`, import.meta.url));
+        const type = { webp: 'image/webp', png: 'image/png', woff2: 'font/woff2' }[asset[2]];
+        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
+        res.end(file);
+      } catch {
+        res.writeHead(404);
+        res.end();
+      }
+      return;
+    }
     try {
       let bytes = 0;
       const chunks = [];

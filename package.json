@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "dev:all": "node scripts/dev-all.mjs",
-    "build": "node scripts/build.mjs",
+    "build": "node scripts/build-admin-css.mjs && node scripts/build.mjs",
+    "build:admin-css": "node scripts/build-admin-css.mjs",
     "preview": "node scripts/preview.mjs",
     "check:seo": "node scripts/seo-check.mjs",
     "test:seo-browser": "node scripts/seo-browser-check.mjs",
@@ -29,10 +30,14 @@
     "react-router-dom": "^7.0.0"
   },
   "devDependencies": {
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/poppins": "^5.3.1",
     "@playwright/test": "^1.64.1",
+    "@tailwindcss/cli": "^4.3.5",
     "@vitejs/plugin-react": "^5.0.0",
     "esbuild": "^0.28.2",
     "prettier": "^3.9.10",
+    "tailwindcss": "^4.3.5",
     "vite": "^7.0.0"
   }
 }

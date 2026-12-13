@@ -1,0 +1,110 @@
+/* Tailwind entry for the /admin page. Build with: npm run build:admin-css
+   Output: server/adminStyles.generated.mjs (bundled into the Netlify Function). */
+@import 'tailwindcss' source(none);
+@source './adminPage.mjs';
+
+@theme {
+  --font-sans: Inter, 'Segoe UI', system-ui, sans-serif;
+  --font-display: Poppins, Inter, 'Segoe UI', system-ui, sans-serif;
+  --color-night: #010b3d;
+  --color-night-2: #021052;
+  --color-navy: #011a82;
+  --color-royal: #011bca;
+  --color-signal: #d30103;
+  --color-canvas: #f4f6fb;
+  --color-line: #e3e7f1;
+  --color-line-strong: #c9cfe2;
+  --color-ink: #0b1033;
+  --color-ink-2: #323a5e;
+  --color-muted: #5a6285;
+  --shadow-panel: 0 1px 2px rgb(1 11 61 / 0.05), 0 12px 32px -16px rgb(1 11 61 / 0.22);
+  --shadow-pop: 0 2px 6px rgb(1 11 61 / 0.08), 0 24px 48px -16px rgb(1 11 61 / 0.35);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-rise: rise 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-pop: pop 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-shine: shine 1.2s linear infinite;
+  --animate-kenburns: kenburns 7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.98);
+    }
+  }
+  @keyframes shine {
+    to {
+      background-position: -200% 0;
+    }
+  }
+  @keyframes kenburns {
+    from {
+      transform: scale(1.08);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+}
+
+/* Self-hosted fonts (public/fonts/admin). Inter for text, Poppins for headings. */
+@font-face {
+  font-family: Inter;
+  font-weight: 400;
+  font-display: swap;
+  src: url(/fonts/admin/inter-latin-400-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: Inter;
+  font-weight: 500;
+  font-display: swap;
+  src: url(/fonts/admin/inter-latin-500-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: Inter;
+  font-weight: 600;
+  font-display: swap;
+  src: url(/fonts/admin/inter-latin-600-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: Poppins;
+  font-weight: 500;
+  font-display: swap;
+  src: url(/fonts/admin/poppins-latin-500-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: Poppins;
+  font-weight: 600;
+  font-display: swap;
+  src: url(/fonts/admin/poppins-latin-600-normal.woff2) format('woff2');
+}
+@font-face {
+  font-family: Poppins;
+  font-weight: 700;
+  font-display: swap;
+  src: url(/fonts/admin/poppins-latin-700-normal.woff2) format('woff2');
+}
+
+/* Browser surfaces: selection, caret, scrollbars, numerals. */
+@layer base {
+  html {
+    color-scheme: light;
+    scrollbar-color: var(--color-line-strong) transparent;
+    scrollbar-width: thin;
+  }
+  body {
+    @apply bg-canvas font-sans text-[15px] leading-normal text-ink tabular-nums caret-royal antialiased;
+  }
+  ::selection {
+    @apply bg-[#c9d2ff] text-night;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display tracking-tight text-balance;
+  }
+}

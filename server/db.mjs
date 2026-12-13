@@ -5,6 +5,13 @@ import { createHash } from 'node:crypto';
  * which must never reach the browser. Returns null when Supabase is not configured,
  * so local development and the tests keep working without a database.
  */
+export const SEARCH_COLUMNS = ['full_name', 'email', 'phone', 'vehicle', 'location'];
+/** Keeps only safe characters for a PostgREST ilike search (no commas, quotes or brackets). */
+export const cleanSearch = (value) =>
+  String(value || '')
+    .replace(/[^\p{L}\p{N} @.+\-]/gu, '')
+    .trim()
+    .slice(0, 60);
 export const REQUEST_STATUSES = ['new', 'contacted', 'booked', 'closed', 'spam'];
 
 export function createDb(env = process.env, request = fetch) {
@@ -106,7 +113,7 @@ export function createDb(env = process.env, request = fetch) {
       return data?.[0] || null;
     },
 
-    async listRequests({ status, limit = 50, offset = 0 } = {}) {
+    async listRequests({ status, search, limit = 50, offset = 0 } = {}) {
       const query = {
         select: '*',
         order: 'created_at.desc',
@@ -114,6 +121,9 @@ export function createDb(env = process.env, request = fetch) {
         offset: String(offset),
       };
       if (status) query.status = `eq.${status}`;
+      const term = cleanSearch(search);
+      if (term)
+        query.or = `(${SEARCH_COLUMNS.map((c) => `${c}.ilike."*${term}*"`).join(',')})`;
       const { data, range } = await call('requests', {
         query,
         prefer: 'count=exact',
@@ -123,6 +133,16 @@ export function createDb(env = process.env, request = fetch) {
         rows: data || [],
         total: Number.isFinite(total) ? total : null,
       };
+    },
+
+    /** Number of rows matching the filters, without fetching them. */
+    async count(table, filters = {}) {
+      const { range } = await call(table, {
+        query: { select: 'id', limit: '1', ...filters },
+        prefer: 'count=exact',
+      });
+      const total = Number(range?.split('/')[1]);
+      return Number.isFinite(total) ? total : 0;
     },
 
     /** Records one hit and returns how many hits this key had inside the window. */

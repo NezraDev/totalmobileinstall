@@ -215,3 +215,41 @@ export function hoursText(rules = DEFAULT_SCHEDULE) {
   const last = Math.max(...windows.map((w) => w.end));
   return `${dayText}, ${clockText(first)} to ${clockText(last)}`;
 }
+
+/**
+ * Opening hours for the website pages and Google's business data, from the
+ * schedule: { dayNames, dayText: "Monday to Friday", opens: "07:00",
+ * closes: "17:00", timeText: "7 AM to 5 PM" }.
+ */
+export function openingHours(rules = DEFAULT_SCHEDULE) {
+  const windows = scheduleWindows(rules);
+  const first = Math.min(...windows.map((w) => w.start));
+  const last = Math.max(...windows.map((w) => w.end));
+  const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  // Runs of three or more days read "Monday to Friday"; shorter runs are listed.
+  const items = [];
+  let run = [];
+  const flush = () => {
+    if (run.length >= 3) items.push(`${DAY_NAMES[run[0]]} to ${DAY_NAMES[run[run.length - 1]]}`);
+    else items.push(...run.map((d) => DAY_NAMES[d]));
+    run = [];
+  };
+  for (const d of rules.days) {
+    if (run.length && d !== run[run.length - 1] + 1) flush();
+    run.push(d);
+  }
+  flush();
+  const dayText =
+    rules.days.length === 7
+      ? 'Every day'
+      : items.length > 1
+        ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+        : items[0];
+  return {
+    dayNames: rules.days.map((d) => DAY_NAMES[d]),
+    dayText,
+    opens: hhmm(first),
+    closes: hhmm(last),
+    timeText: `${clockText(first)} to ${clockText(last)}`,
+  };
+}

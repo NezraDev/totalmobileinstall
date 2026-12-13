@@ -3,19 +3,19 @@ import { requestTypes } from '../src/integrations/contactValidation.js';
 import { windowText } from '../src/content/schedule.js';
 
 export const TEAM_REPLY_TO = 'quotes@totalmobileglass.com';
-const SITE_ORIGIN = 'https://totalmobileinstall.com';
-const FONT = "Manrope, 'Segoe UI', Helvetica, Arial, sans-serif";
-const NIGHT = '#010b3d';
-const BLUE = '#011a82';
-const RED = '#d30103';
-const INK = '#17223b';
-const MUTED = '#505b6e';
-const LINE = '#dfe3ec';
-const SOFT = '#f4f6fb';
+export const SITE_ORIGIN = 'https://totalmobileinstall.com';
+export const FONT = "Manrope, 'Segoe UI', Helvetica, Arial, sans-serif";
+export const NIGHT = '#010b3d';
+export const BLUE = '#011a82';
+export const RED = '#d30103';
+export const INK = '#17223b';
+export const MUTED = '#505b6e';
+export const LINE = '#dfe3ec';
+export const SOFT = '#f4f6fb';
 
 // Clients with real dark mode support use these rules. Gmail apps ignore them and recolor the
 // message themselves, so the logo keeps its own white plate and no text sits on a locked color.
-const EMAIL_HEAD = `<meta name="color-scheme" content="light dark">
+export const EMAIL_HEAD = `<meta name="color-scheme" content="light dark">
 <meta name="supported-color-schemes" content="light dark">
 <style>
 :root { color-scheme: light dark; supported-color-schemes: light dark; }
@@ -32,7 +32,7 @@ const EMAIL_HEAD = `<meta name="color-scheme" content="light dark">
 }
 </style>`;
 
-const escapeHtml = (value) =>
+export const escapeHtml = (value) =>
   String(value ?? '').replace(
     /[&<>"']/g,
     (character) =>
@@ -77,10 +77,10 @@ const detailRow = ({ label, value, href }, isLast) => {
 </tr>`;
 };
 
-const actionButton = (label, href, background) =>
+export const actionButton = (label, href, background) =>
   `<td style="padding:0 10px 10px 0;"><a class="${background === BLUE ? 'tmi-button-blue' : ''}" href="${escapeHtml(href)}" style="display:inline-block;padding:13px 22px;background:${background};border-radius:3px;font:700 14px/20px ${FONT};color:#ffffff;text-decoration:none;">${escapeHtml(label)}</a></td>`;
 
-const section = (title, rows) => `<tr><td style="padding:28px 32px 0;">
+export const section = (title, rows) => `<tr><td style="padding:28px 32px 0;">
 <h2 class="tmi-heading" style="margin:0 0 6px;font:600 18px/24px ${FONT};color:${BLUE};">${title}</h2>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
 ${rows.map((row, index) => detailRow(row, index === rows.length - 1)).join('\n')}

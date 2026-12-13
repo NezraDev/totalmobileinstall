@@ -290,6 +290,7 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 <button class="${C.secondary} ${C.small} px-2.5" id="cal-next" aria-label="Next month"><span class="-rotate-90">${ICON.chev}</span></button>
 <button class="${C.secondary} ${C.small}" id="cal-today">Today</button>
 <button class="${C.secondary} ${C.small}" id="cal-schedule">${ICON.settings}<span>Booking schedule</span></button>
+<button class="${C.secondary} ${C.small}" id="cal-remind" hidden>${ICON.mail}<span>Send tomorrow's reminders</span></button>
 </div>
 <div class="flex items-center gap-4 text-[13px] text-muted"><span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-[#f5c451]"></span>Requested</span><span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-[#16a058]"></span>Confirmed (booked)</span></div>
 </div>
@@ -439,6 +440,22 @@ ${label('Confirm new password', `<input class="${C.input}" id="pw-confirm" type=
 <div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
 <button class="${C.secondary}" value="cancel" id="confirm-cancel">Cancel</button>
 <button class="${C.primary}" value="ok" id="confirm-ok">Confirm</button>
+</div>
+</form>
+</dialog>
+<dialog id="move" class="m-auto w-[min(460px,calc(100vw-2rem))] rounded-2xl border border-line bg-white p-0 text-ink shadow-pop backdrop:bg-night/55 backdrop:backdrop-blur-[3px] open:animate-pop motion-reduce:open:animate-none" aria-labelledby="move-title">
+<form class="p-6" id="move-form" novalidate>
+<h2 class="font-display text-lg font-semibold" id="move-title">Change appointment time</h2>
+<p class="mt-1.5 text-sm text-muted" id="move-text"></p>
+<div class="mt-5 grid gap-4 sm:grid-cols-2">
+<label><span class="${C.label}">Day</span><input class="${C.input}" type="date" id="move-date" required></label>
+<label><span class="${C.label}">Time window</span><span class="${C.selectWrap}"><select class="${C.select}" id="move-window" required></select><span class="${C.selectIcon}">${ICON.chev}</span></span></label>
+</div>
+<p class="mt-3 text-[13px] text-muted empty:hidden" id="move-note" aria-live="polite"></p>
+<p class="${C.alert}" id="move-error" role="alert"></p>
+<div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+<button class="${C.secondary}" type="button" id="move-cancel">Cancel</button>
+<button class="${C.primary}" type="submit" id="move-ok">Save new time</button>
 </div>
 </form>
 </dialog>
@@ -610,7 +627,7 @@ function shortType(r){return (r.request_type_label||'').replace(/^Request a Serv
 function fact(label,value){if(!value)return null;return el('div',{},[el('dt',{class:C.dt,text:label}),el('dd',{class:C.dd},[value])])}
 function requestItem(r){
   var isOpen=!!open[r.id];
-  var item=el('article',{class:'border-b border-line last:border-b-0'});
+  var item=el('article',{class:'border-b border-line last:border-b-0','data-id':r.id});
   var row=el('button',{class:C.rqRow+(isOpen?' '+C.rqOpen:''),type:'button','aria-expanded':String(isOpen)},[
     el('span',{class:C.cStatus},[pill(r.status,r.status)]),
     el('span',{class:C.cName},[el('span',{class:C.main,text:r.full_name}),el('span',{class:C.sub+(r.request_type==='urgent'?' font-semibold text-signal!':''),text:shortType(r)})]),
@@ -643,7 +660,8 @@ function requestItem(r){
     STATUSES.forEach(function(s){var o=el('option',{value:s,text:cap(s)});if(s===r.status)o.selected=true;select.appendChild(o)});
     var notes=el('textarea',{class:C.textarea,'aria-label':'Team notes for '+r.full_name,maxlength:'2000',placeholder:'Team notes, e.g. called, booked for Tuesday 9am'});notes.value=r.notes||'';
     var save=el('button',{class:C.primary,type:'button',text:'Save changes'});
-    save.onclick=function(){busy(save,true);say(status,'','Saving…');api('/api/admin/requests/'+r.id,'PATCH',{status:select.value,notes:notes.value}).then(function(b){busy(save,false);if(b.status===401)return start();if(b.row){Object.assign(r,b.row);say(status,'','');toast('Saved changes for '+r.full_name);var p=row.querySelector('span span');p.className=C.pill+' '+C.status[r.status];p.textContent=r.status;loadStats()}else say(status,'bad',b.error||'Could not save')})};
+    save.onclick=function(){busy(save,true);say(status,'','Saving…');api('/api/admin/requests/'+r.id,'PATCH',{status:select.value,notes:notes.value}).then(function(b){busy(save,false);if(b.status===401)return start();if(b.row){Object.assign(r,b.row);toast('Saved changes for '+r.full_name+emailNote(b.emailed,'confirmation',r.email),b.emailed==='failed');var fresh=requestItem(r);item.replaceWith(fresh);loadStats()}else say(status,'bad',b.error||'Could not save')})};
+    var box=apptBox(r);if(box)editor.appendChild(box);
     editor.appendChild(el('h3',{class:'text-sm font-semibold',text:'Update'}));
     editor.appendChild(el('label',{class:'block'},[el('span',{class:C.label,text:'Status'}),selectBox(select)]));
     editor.appendChild(el('label',{class:'block'},[el('span',{class:C.label,text:'Team notes'}),notes]));
@@ -748,6 +766,70 @@ $('set-refresh').onchange=function(){prefs.refresh=this.checked;localStorage.set
 $('set-home').onchange=function(){prefs.home=this.value;localStorage.setItem('tmi-admin-home',prefs.home);toast('Start page saved')};
 $('revoke-others').onclick=function(){var b0=this;confirmBox({title:'Sign out other devices?',text:'Every other browser using your account is signed out. You stay signed in here.',ok:'Sign out others',danger:true}).then(function(yes){if(!yes)return;busy(b0,true);api('/api/admin/sessions/others','DELETE').then(function(b){busy(b0,false);if(b.ok)toast(b.signedOut?'Signed out '+b.signedOut+' other session'+(b.signedOut===1?'':'s'):'No other devices were signed in');else toast(b.error||'Could not sign out other devices',true)})})};
 
+// ---- appointment actions (request detail) ----
+var HOLDING=['new','contacted','booked'],schedCache=null;
+function slotOf(r){return r.preferred_date&&r.preferred_window?r.preferred_date+'|'+r.preferred_window:''}
+function whenText(r){return fmt(r.preferred_date+'T12:00:00Z',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'})+', '+(r.window_label||'')}
+function emailNote(emailed,what,to){return emailed==='sent'?' · '+cap(what)+' emailed to '+to:emailed==='failed'?' · but the '+what+' email could not be sent':emailed==='off'?' · email is not set up, so the customer was not emailed':''}
+function afterAppt(r,b,message,what){
+  if(b.status===401)return start();
+  if(!b.row){toast(b.error||'Could not save',true);return false}
+  Object.assign(r,b.row);toast(message+emailNote(b.emailed,what,r.email),b.emailed==='failed');
+  // Update the open request where it is, so it doesn't vanish from a filtered list.
+  loadStats();if(current==='calendar')loadCalendar();else{var node=document.querySelector('article[data-id="'+r.id+'"]');if(node)node.replaceWith(requestItem(r));else loadRequests()}return true;
+}
+function apptBox(r){
+  if(!slotOf(r)||HOLDING.indexOf(r.status)<0)return null;
+  var booked=r.status==='booked',slot=slotOf(r);
+  var notes=[booked?(r.confirmed_slot===slot?'Confirmation emailed.':'Confirmed. No confirmation email sent for this time.'):'Not confirmed yet. Confirming emails the customer.'];
+  if(booked&&r.reminder_sent_for===slot)notes.push('Reminder sent.');
+  var buttons=el('div',{class:'mt-3 flex flex-wrap gap-2'});
+  if(!booked){var ok=el('button',{type:'button',class:C.primary+' '+C.small,text:'Confirm & email'});
+    ok.onclick=function(){confirmBox({title:'Confirm this appointment?',text:'Marks the request Booked and emails '+r.email+' the confirmation for '+whenText(r)+'.',ok:'Confirm & email'}).then(function(yes){if(!yes)return;busy(ok,true);api('/api/admin/requests/'+r.id,'PATCH',{status:'booked'}).then(function(b){busy(ok,false);afterAppt(r,b,'Appointment confirmed','confirmation')})})};
+    buttons.appendChild(ok)}
+  var mv=el('button',{type:'button',class:C.secondary+' '+C.small,text:'Change time'});mv.onclick=function(){openMove(r)};buttons.appendChild(mv);
+  var cx=el('button',{type:'button',class:C.dangerSoft+' '+C.small,text:'Cancel appointment'});
+  cx.onclick=function(){confirmBox({title:'Cancel this appointment?',text:'The request is closed and '+whenText(r)+' becomes free again. '+r.full_name+' gets an email saying it is cancelled.',ok:'Cancel appointment',danger:true}).then(function(yes){if(!yes)return;busy(cx,true);api('/api/admin/requests/'+r.id+'/cancel','POST',{}).then(function(b){busy(cx,false);afterAppt(r,b,'Appointment cancelled','cancellation')})})};
+  buttons.appendChild(cx);
+  return el('div',{class:'rounded-xl border border-line bg-white p-4'},[
+    el('div',{class:'flex items-start justify-between gap-3'},[
+      el('span',{class:'min-w-0'},[el('span',{class:'block text-xs font-semibold text-muted',text:'Appointment'}),el('span',{class:'mt-0.5 block font-semibold',text:whenText(r)})]),
+      pill(booked?'booked':'contacted',booked?'Confirmed':'Requested')]),
+    el('p',{class:'mt-1 text-[13px] text-muted',text:notes.join(' ')}),buttons]);
+}
+function scheduleNow(){return schedCache?Promise.resolve(schedCache):api('/api/admin/schedule').then(function(b){if(b.schedule)schedCache=b.schedule;return schedCache})}
+var moving=null;
+function moveOptions(){
+  var sel=$('move-window'),d=$('move-date').value,keep=sel.value;sel.textContent='';
+  var sc=schedCache;if(!sc)return;
+  var taken=[];
+  var fill=function(){sel.textContent='';sc.windows.forEach(function(w){var id=w.start.replace(':','')+'-'+w.end.replace(':','');var held=taken.indexOf(id)>=0;
+    var o=el('option',{value:id,text:w.name+' ('+clock(mins(w.start))+' to '+clock(mins(w.end))+')'+(held?' · taken':'')});if(held)o.disabled=true;sel.appendChild(o)});
+    var pick=keep&&!(sel.querySelector('option[value="'+keep+'"]')||{}).disabled?keep:'';if(!pick){var first=sel.querySelector('option:not([disabled])');pick=first?first.value:''}sel.value=pick;
+    $('move-note').textContent=!d?'':!openDay(d,sc)?'This day is outside the booking schedule. You can still book it.':taken.length>=sc.windows.length?'Every window on this day is taken.':''};
+  fill();
+  if(!d)return;
+  api('/api/admin/appointments?from='+d+'&to='+d).then(function(b){if(!b.rows||$('move-date').value!==d)return;
+    taken=b.rows.filter(function(x){return x.id!==moving.id}).map(function(x){return x.preferred_window});fill()});
+}
+function openMove(r){
+  moving=r;$('move-error').textContent='';$('move-note').textContent='';
+  $('move-text').textContent=r.full_name+' · now '+whenText(r)+'.'+(r.status==='booked'?' They get an email with the new time.':' Not confirmed yet, so no email is sent.');
+  $('move-date').min=todayCentral();$('move-date').value=r.preferred_date;
+  scheduleNow().then(function(){$('move-window').value=r.preferred_window;moveOptions();$('move-window').value=r.preferred_window;$('move').showModal();$('move-date').focus()});
+}
+$('move-date').onchange=moveOptions;
+$('move-cancel').onclick=function(){$('move').close()};
+$('move-form').onsubmit=function(e){e.preventDefault();
+  var d=$('move-date').value,w=$('move-window').value;
+  if(!d||!w){$('move-error').textContent='Choose a day and a time window.';return}
+  var b=$('move-ok');busy(b,true);$('move-error').textContent='';
+  api('/api/admin/requests/'+moving.id+'/reschedule','POST',{date:d,window:w}).then(function(res){busy(b,false);
+    if(res.status===401)return start();
+    if(!res.row){$('move-error').textContent=res.error||'Could not change the time.';return}
+    $('move').close();afterAppt(moving,res,'Time changed','new time');
+  })};
+
 // ---- calendar ----
 var cal={month:'',selected:'',rows:[]};
 function dayStr(d){return d.toISOString().slice(0,10)}
@@ -759,6 +841,7 @@ function startOf(id){return id&&id.length===9?clock(Number(id.slice(0,2))*60+Num
 function openDay(d,sc){return !!sc&&sc.days.indexOf(dayOf(d).getUTCDay())>=0&&sc.closedDates.indexOf(d)<0}
 function confirmed(r){return r.status==='booked'}
 function loadCalendar(){
+  $('cal-remind').hidden=!can('requests.edit');
   var today=todayCentral();
   if(!cal.month){cal.month=today.slice(0,7);cal.selected=today}
   var first=cal.month+'-01',start=addDay(first,-dayOf(first).getUTCDay()),days=[];
@@ -801,6 +884,10 @@ $('cal-prev').onclick=function(){var d=dayOf(cal.month+'-01');d.setUTCMonth(d.ge
 $('cal-next').onclick=function(){var d=dayOf(cal.month+'-01');d.setUTCMonth(d.getUTCMonth()+1);cal.month=dayStr(d).slice(0,7);cal.selected=cal.month+'-01';loadCalendar()};
 $('cal-today').onclick=function(){cal.month='';loadCalendar()};
 $('cal-schedule').onclick=function(){location.hash='settings';go('settings')};
+$('cal-remind').onclick=function(){var b=$('cal-remind');confirmBox({title:'Send tomorrow’s reminders now?',text:'Customers with a confirmed appointment tomorrow get a reminder email. Anyone already reminded for that time is skipped. The live site also does this every morning.',ok:'Send reminders'}).then(function(yes){if(!yes)return;busy(b,true);
+  api('/api/admin/reminders','POST',{}).then(function(res){busy(b,false);if(res.status===401)return start();
+    if(res.status!==200)return toast(res.error||'Could not send reminders',true);
+    toast(res.sent?'Sent '+res.sent+' reminder'+(res.sent===1?'':'s')+(res.failed?', '+res.failed+' failed':''):res.failed?res.failed+' reminder'+(res.failed===1?'':'s')+' could not be sent':'Nobody to remind for tomorrow',res.failed>0)})})};
 
 // ---- booking schedule (Settings) ----
 var sched=null,schedDefaults=null;
@@ -881,7 +968,8 @@ $('sched-save').onclick=function(){
     b.disabled=false;
     if(r.status===401)return start();
     if(r.status!==200){$('sched-error').textContent=(r.errors||[r.error||'Could not save.']).join(' ');return}
-    sched=r.schedule;renderSchedule();toast('Schedule saved. The website calendar uses it now.');
+    sched=r.schedule;renderSchedule();
+    toast('Schedule saved. The website calendar uses it now.'+(r.rebuild==='started'?' Opening hours on the website update in a few minutes.':r.rebuild==='off'?' Opening hours on the website update on the next deploy.':r.rebuild==='failed'?' The website rebuild could not be started, so opening hours update on the next deploy.':''),r.rebuild==='failed');
   });
 };
 

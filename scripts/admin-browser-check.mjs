@@ -95,6 +95,26 @@ try {
   await boss.click('#agenda >> text=Casey Appointment');
   await boss.waitForSelector('#list >> text=Midday (10 AM–1 PM)');
 
+  // Appointment actions in the request: confirm (emails), change time, then cancel.
+  const sentBefore = mails.length;
+  await boss.click('#list button:has-text("Confirm & email")');
+  await boss.click('#confirm-ok');
+  await boss.waitForSelector('#toasts >> text=Confirmation emailed to casey@example.test');
+  assert.match(mails.at(-1).subject, /confirmed/);
+  await boss.waitForSelector('#list >> text=Confirmation emailed.');
+  await boss.click('#list button:has-text("Change time")');
+  await boss.waitForSelector('#move[open]');
+  await boss.selectOption('#move-window', '1300-1700');
+  await boss.click('#move-ok');
+  await boss.waitForSelector('#toasts >> text=New time emailed to casey@example.test');
+  assert.match(mails.at(-1).text, /Afternoon \(1–5 PM\)/);
+  await boss.waitForSelector('#list >> text=Afternoon (1–5 PM)');
+  await boss.click('#list button:has-text("Cancel appointment")');
+  await boss.click('#confirm-ok');
+  await boss.waitForSelector('#toasts >> text=Cancellation emailed to casey@example.test');
+  assert.equal(mails.length, sentBefore + 3);
+  assert.equal(db.rows.find((row) => row.full_name === 'Casey Appointment').status, 'closed');
+
   // Booking schedule in Settings: rename a window, add Saturday, close a date, save.
   await boss.click('#nav-calendar');
   await boss.click('#cal-schedule');
@@ -166,7 +186,7 @@ try {
   await boss.click('#logout');
   await boss.click('#confirm-ok');
   await boss.waitForSelector('#v-login', { state: 'visible' });
-  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, calendar, booking schedule settings and sign-out.');
+  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, calendar, appointment confirm/move/cancel, booking schedule settings and sign-out.');
 } finally {
   await browser.close();
   server.close();

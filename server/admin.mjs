@@ -13,13 +13,18 @@ import { requestTypes } from '../src/integrations/contactValidation.js';
 import { business } from '../src/content/business.js';
 import {
   DEFAULT_SCHEDULE,
+  HOLDING_STATUSES,
+  centralNow,
   checkSchedule,
   findWindow,
+  openingHours,
   isRealDate,
   windowText,
   windowTime,
 } from '../src/content/schedule.js';
 import { loadSchedule, saveSchedule } from './schedule.mjs';
+import { buildAppointmentEmail } from './appointmentEmail.mjs';
+import { sendReminders, slotOf } from './reminders.mjs';
 
 export const PERMISSIONS = [
   'requests.view',
@@ -108,7 +113,7 @@ ${link ? `<p><a href="${escapeHtml(link)}" style="display:inline-block;padding:1
 }
 
 /** Gmail (already used for customer copies) if set up, otherwise Resend, otherwise null. */
-function defaultMailer(env, request = fetch) {
+export function defaultMailer(env, request = fetch) {
   const gmail = createGmailCopySender(env);
   if (gmail) return gmail;
   if (!env.RESEND_API_KEY) return null;
@@ -146,6 +151,7 @@ export function createAdminHandler({
   db = createDb(env),
   now = Date.now,
   sendMail = defaultMailer(env),
+  buildHook = fetch,
 } = {}) {
   const superEmail = cleanEmail(env.SUPERADMIN_EMAIL);
   // The superadmin password: plain ADMIN_PASSWORD (12+ characters), or a hash from npm run admin:hash.
@@ -310,6 +316,23 @@ export function createAdminHandler({
     window_name: findWindow(row.preferred_window, schedule)?.label || (row.preferred_window ? 'Earlier window' : null),
     window_time: windowTime(row.preferred_window) || null,
   });
+
+  /**
+   * Emails the customer about their appointment. Never fails the action itself:
+   * returns 'sent', 'failed', or 'off' when email isn't set up.
+   */
+  async function notifyCustomer(kind, row, schedule) {
+    if (!sendMail || !row?.email) return 'off';
+    try {
+      await sendMail({ to: row.email, ...buildAppointmentEmail({ kind, row, schedule }) });
+      return 'sent';
+    } catch (error) {
+      console.error('[admin] Appointment email failed', { kind, errorType: error?.name || 'unknown' });
+      return 'failed';
+    }
+  }
+  const windowTaken = () =>
+    new HttpError(409, 'Another request already holds that time window. Choose another, or free that one first.');
 
   // ---- routes ----
   async function route(request, ip, url, path) {
@@ -500,8 +523,23 @@ export function createAdminHandler({
       const body = await readBody(request);
       const { errors, schedule } = checkSchedule(body.schedule);
       if (errors.length) return json(400, { error: errors[0], errors });
+      const previous = await loadSchedule(db);
       await saveSchedule(db, schedule, actor.id);
-      return json(200, { schedule });
+      // The opening hours printed on the pages are built in, so a change to the
+      // days or hours asks Netlify for a fresh build (NETLIFY_BUILD_HOOK_URL).
+      const hoursChanged = JSON.stringify(openingHours(previous)) !== JSON.stringify(openingHours(schedule));
+      let rebuild = hoursChanged ? 'off' : 'not needed';
+      const hook = String(env.NETLIFY_BUILD_HOOK_URL || '').trim();
+      if (hoursChanged && hook.startsWith('https://api.netlify.com/build_hooks/')) {
+        try {
+          const response = await buildHook(hook, { method: 'POST', signal: AbortSignal.timeout(8000) });
+          rebuild = response.ok ? 'started' : 'failed';
+        } catch {
+          rebuild = 'failed';
+        }
+        if (rebuild === 'failed') console.error('[admin] Build hook failed after a schedule change');
+      }
+      return json(200, { schedule, rebuild });
     }
 
     if (path === '/api/admin/requests' && method === 'GET') {
@@ -535,6 +573,8 @@ export function createAdminHandler({
           patch.notes = body.notes;
         }
         if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to update.');
+        const [before] = await db.select('requests', filter, { limit: 1 });
+        if (!before) return json(404, { error: 'Not found.' });
         let row;
         try {
           [row] = await db.update('requests', filter, patch);
@@ -544,13 +584,70 @@ export function createAdminHandler({
             throw new HttpError(409, 'Another request now holds this time window. Keep it closed, or ask the customer for a new time.');
           throw error;
         }
-        return row ? json(200, { row: shapeRequest(row, await loadSchedule(db)) }) : json(404, { error: 'Not found.' });
+        const schedule = await loadSchedule(db);
+        // Marking an appointment Booked confirms it: the customer gets one email per booked time.
+        let emailed = null;
+        if (row && row.status === 'booked' && before.status !== 'booked' && slotOf(row) && row.confirmed_slot !== slotOf(row)) {
+          emailed = await notifyCustomer('confirmed', row, schedule);
+          if (emailed === 'sent') [row] = await db.update('requests', filter, { confirmed_slot: slotOf(row) });
+        }
+        return row ? json(200, { row: shapeRequest(row, schedule), emailed }) : json(404, { error: 'Not found.' });
       }
       if (method === 'DELETE') {
         need('requests.delete');
         const removed = await db.remove('requests', filter);
         return removed.length ? json(200, { ok: true }) : json(404, { error: 'Not found.' });
       }
+    }
+
+    // Appointment actions from the request detail: move to a new time, or cancel.
+    const apptMatch = path.match(/^\/api\/admin\/requests\/([^/]+)\/(reschedule|cancel)$/);
+    if (apptMatch && method === 'POST') {
+      need('requests.edit');
+      if (!UUID.test(apptMatch[1])) throw new HttpError(400, 'Bad id.');
+      const filter = { id: `eq.${apptMatch[1]}` };
+      const [before] = await db.select('requests', filter, { limit: 1 });
+      if (!before) return json(404, { error: 'Not found.' });
+      if (!HOLDING_STATUSES.includes(before.status))
+        throw new HttpError(400, 'This request is closed. Set it back to New first if the customer still wants a visit.');
+      const schedule = await loadSchedule(db);
+      const body = await readBody(request);
+
+      if (apptMatch[2] === 'reschedule') {
+        const date = String(body.date || '');
+        const windowId = String(body.window || '');
+        if (!isRealDate(date) || date < centralNow(now()).date) throw new HttpError(400, 'Choose today or a later date.');
+        if (!findWindow(windowId, schedule)) throw new HttpError(400, 'Choose one of the time windows.');
+        if (before.preferred_date === date && before.preferred_window === windowId)
+          throw new HttpError(400, 'That is already the appointment time.');
+        let row;
+        try {
+          [row] = await db.update('requests', filter, { preferred_date: date, preferred_window: windowId });
+        } catch (error) {
+          if (error?.status === 409) throw windowTaken();
+          throw error;
+        }
+        // A confirmed appointment that moves gets a "new time" email; unconfirmed ones are confirmed later.
+        let emailed = null;
+        if (row.status === 'booked' && body.notify !== false) {
+          emailed = await notifyCustomer('changed', row, schedule);
+          if (emailed === 'sent') [row] = await db.update('requests', filter, { confirmed_slot: slotOf(row) });
+        }
+        return json(200, { row: shapeRequest(row, schedule), emailed });
+      }
+
+      // Cancel: close the request (frees the window) and tell the customer.
+      if (!slotOf(before)) throw new HttpError(400, 'This request has no appointment time to cancel.');
+      const [row] = await db.update('requests', filter, { status: 'closed' });
+      const emailed = body.notify === false ? null : await notifyCustomer('cancelled', before, schedule);
+      return json(200, { row: shapeRequest(row, schedule), emailed });
+    }
+
+    // Send tomorrow's reminders now (the daily job does this automatically on the live site).
+    if (path === '/api/admin/reminders' && method === 'POST') {
+      need('requests.edit');
+      if (!sendMail) throw new HttpError(503, 'Email sending is not set up yet.');
+      return json(200, await sendReminders({ db, sendMail, now: now() }));
     }
 
     if (path === '/api/admin/team' && method === 'GET') {

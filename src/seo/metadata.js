@@ -168,9 +168,9 @@ function structuredData(metadata, notFound, faq) {
       openingHoursSpecification: [
         {
           '@type': 'OpeningHoursSpecification',
-          dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-          opens: '07:00',
-          closes: '17:00',
+          dayOfWeek: business.opening.dayNames,
+          opens: business.opening.opens,
+          closes: business.opening.closes,
         },
       ],
       areaServed,

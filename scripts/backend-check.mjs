@@ -602,4 +602,98 @@ const contactRequest = (body = valid) =>
   assert.equal(later.window_time, '8–10:30 AM');
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows and the booking schedule settings.');
+// 11. Appointment emails: confirm, change time, cancel, reminders, and the rebuild for opening hours.
+{
+  const { sendReminders } = await import('../server/reminders.mjs');
+  const { config: reminderConfig } = await import('../netlify/functions/send-reminders.mjs');
+  const { openingHours } = await import('../src/content/schedule.js');
+  const { business } = await import('../src/content/business.js');
+  assert.equal(reminderConfig.schedule, '0 16 * * *');
+  assert.deepEqual(business.hours, [{ days: 'Monday to Friday', time: '7 AM to 5 PM' }]);
+  assert.equal(openingHours({ windows: [{ name: 'A', start: '08:30', end: '18:00' }], days: [1, 2, 3, 5, 6], daysAhead: 9, leadHours: 1, closedDates: [] }).dayText, 'Monday to Wednesday, Friday and Saturday');
+
+  const db = fakeDb();
+  const mails = [];
+  const hooks = [];
+  const env = { SUPERADMIN_EMAIL: 'appt@example.test', ADMIN_PASSWORD: 'appointments 1234', NETLIFY_BUILD_HOOK_URL: 'https://api.netlify.com/build_hooks/test' };
+  const admin = createAdminHandler({
+    env,
+    db,
+    sendMail: async (message) => mails.push(message),
+    buildHook: async (url) => {
+      hooks.push(url);
+      return new Response(null, { status: 200 });
+    },
+  });
+  const call = (path, init = {}) =>
+    admin(new Request(`https://ap.test${path}`, { ...init, headers: { Origin: 'https://ap.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), '10.7.7.7');
+  const login = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: env.SUPERADMIN_EMAIL, password: env.ADMIN_PASSWORD }) });
+  const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
+  const post = (path, body) => call(path, { method: 'POST', headers, body: JSON.stringify(body) });
+  const patch = (id, body) => call(`/api/admin/requests/${id}`, { method: 'PATCH', headers, body: JSON.stringify(body) });
+
+  const today = centralNow().date;
+  let tomorrow = addDays(today, 1);
+  let later = addDays(today, 3);
+  while (!dateOpen(later)) later = addDays(later, 1);
+  const id = await db.insertRequest({ requestType: 'appointment', fullName: 'Robin Park', phone: '5045550123', email: 'robin@example.test', serviceId: 'windshield-repair', vehicle: '2020 Honda Civic', location: '70119', preferredDate: later, preferredWindow: '0700-1000' });
+  const other = await db.insertRequest({ requestType: 'appointment', fullName: 'Kai Lee', phone: '5045550124', email: 'kai@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: '70119', preferredDate: later, preferredWindow: '1000-1300' });
+
+  // Marking Booked confirms it, once per time.
+  const confirmed = await (await patch(id, { status: 'booked' })).json();
+  assert.equal(confirmed.emailed, 'sent');
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, 'robin@example.test');
+  assert.match(mails[0].subject, /confirmed/);
+  assert.match(mails[0].text, /Morning \(7–10 AM\)/);
+  assert.match(mails[0].html, /Your appointment is confirmed/);
+  assert.equal(confirmed.row.confirmed_slot, `${later}|0700-1000`);
+  await patch(id, { status: 'contacted' });
+  assert.equal((await (await patch(id, { status: 'booked' })).json()).emailed, null, 'No second confirmation for the same time');
+  assert.equal(mails.length, 1);
+
+  // Changing the time: refused for a held window or a bad window, emailed when confirmed.
+  assert.equal((await post(`/api/admin/requests/${id}/reschedule`, { date: later, window: '1000-1300' })).status, 409);
+  assert.equal((await post(`/api/admin/requests/${id}/reschedule`, { date: later, window: '0900-1100' })).status, 400);
+  assert.equal((await post(`/api/admin/requests/${id}/reschedule`, { date: addDays(today, -1), window: '1300-1700' })).status, 400);
+  const moved = await (await post(`/api/admin/requests/${id}/reschedule`, { date: tomorrow, window: '1300-1700' })).json();
+  assert.equal(moved.emailed, 'sent');
+  assert.equal(moved.row.preferred_date, tomorrow);
+  assert.match(mails[1].subject, /changed/);
+  assert.match(mails[1].text, /Afternoon \(1–5 PM\)/);
+  // An unconfirmed request moves quietly.
+  assert.equal((await (await post(`/api/admin/requests/${other}/reschedule`, { date: later, window: '0700-1000' })).json()).emailed, null);
+  assert.equal(mails.length, 2);
+
+  // Reminders: booked appointments tomorrow, once each.
+  const first = await sendReminders({ db, sendMail: async (m) => mails.push(m) });
+  assert.deepEqual(first, { day: tomorrow, sent: 1, failed: 0 });
+  assert.match(mails[2].subject, /tomorrow/);
+  assert.deepEqual((await (await post('/api/admin/reminders', {})).json()), { day: tomorrow, sent: 0, failed: 0 }, 'Never twice');
+
+  // Cancel: closes it, frees the window, emails the customer.
+  const cancelled = await (await post(`/api/admin/requests/${id}/cancel`, {})).json();
+  assert.equal(cancelled.row.status, 'closed');
+  assert.equal(cancelled.emailed, 'sent');
+  assert.match(mails[3].subject, /cancelled/);
+  assert.match(mails[3].text, /Book again/);
+  assert.equal((await post(`/api/admin/requests/${id}/cancel`, {})).status, 400, 'Already closed');
+  assert.equal((await post(`/api/admin/requests/${other}/reschedule`, { date: tomorrow, window: '1300-1700' })).status, 200, 'Cancelled window is free again');
+
+  // Email failures never undo the change.
+  const failing = createAdminHandler({ env, db, sendMail: async () => { throw new Error('down'); }, buildHook: async () => new Response(null) });
+  const failCall = (path, init) => failing(new Request(`https://ap.test${path}`, { ...init, headers: { Origin: 'https://ap.test', 'Content-Type': 'application/json', ...headers } }), '10.7.7.8');
+  const failed = await (await failCall(`/api/admin/requests/${other}`, { method: 'PATCH', body: JSON.stringify({ status: 'booked' }) })).json();
+  assert.equal(failed.emailed, 'failed');
+  assert.equal(failed.row.status, 'booked');
+  assert.equal(failed.row.confirmed_slot ?? null, null, 'Not marked as emailed');
+
+  // Saving the schedule rebuilds the site only when the opening hours change.
+  const put = (schedule) => call('/api/admin/schedule', { method: 'PUT', headers, body: JSON.stringify({ schedule }) });
+  const base = { windows: [{ name: 'Morning', start: '07:00', end: '10:00' }, { name: 'Midday', start: '10:00', end: '13:00' }, { name: 'Afternoon', start: '13:00', end: '17:00' }], days: [1, 2, 3, 4, 5], daysAhead: 60, leadHours: 2, closedDates: [] };
+  assert.equal((await (await put({ ...base, closedDates: ['2027-01-01'] })).json()).rebuild, 'not needed');
+  assert.equal((await (await put({ ...base, days: [1, 2, 3, 4, 5, 6] })).json()).rebuild, 'started');
+  assert.deepEqual(hooks, ['https://api.netlify.com/build_hooks/test']);
+}
+
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails and reminders.');

@@ -1,3 +1,9 @@
+import publishedSchedule from './publishedSchedule.js';
+import { openingHours, readSchedule } from './schedule.js';
+
+// Opening hours follow the booking schedule from admin Settings (see publishedSchedule.js).
+const opening = openingHours(readSchedule(publishedSchedule));
+
 export const business = {
   name: 'Total Mobile Install',
   fullName: 'Total Mobile Install Auto Glass and Tint',
@@ -127,9 +133,8 @@ export const business = {
     },
   ],
   timezone: 'America/Chicago',
-  hours: [
-    { days: 'Monday to Friday', time: '7 AM to 5 PM' },
-  ],
+  hours: [{ days: opening.dayText, time: opening.timeText }],
+  opening,
   logo: '/images/brand/logo.png',
   icon: '/images/brand/icon.png',
   brand: {

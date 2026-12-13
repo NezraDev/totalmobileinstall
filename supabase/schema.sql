@@ -77,6 +77,10 @@ update requests
 alter table requests drop constraint if exists requests_preferred_window_format;
 alter table requests add constraint requests_preferred_window_format
   check (preferred_window ~ '^([01][0-9]|2[0-3])[0-5][0-9]-([01][0-9]|2[0-4])[0-5][0-9]$');
+-- Customer emails about the appointment, remembered as 'date|window' so each
+-- booked time is confirmed and reminded once (moving it sends new ones).
+alter table requests add column if not exists confirmed_slot text;
+alter table requests add column if not exists reminder_sent_for text;
 create unique index if not exists requests_window_held_idx
   on requests (preferred_date, preferred_window)
   where preferred_window is not null and status in ('new', 'contacted', 'booked');

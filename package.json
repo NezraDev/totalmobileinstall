@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "dev:all": "node scripts/dev-all.mjs",
-    "build": "node scripts/build-admin-css.mjs && node scripts/build.mjs",
+    "build": "node scripts/sync-hours.mjs && node scripts/build-admin-css.mjs && node scripts/build.mjs",
     "build:admin-css": "node scripts/build-admin-css.mjs",
     "preview": "node scripts/preview.mjs",
     "check:seo": "node scripts/seo-check.mjs",

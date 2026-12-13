@@ -44,7 +44,7 @@ export const requestActions = {
 const tokenKey = (secret) =>
   createHash('sha256').update(`tmi-request-action:${secret}`).digest();
 
-export function createActionToken({ secret, action, values, now }) {
+export function createActionToken({ secret, action, values, now, requestId }) {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', tokenKey(secret), iv);
   const body = Buffer.concat([
@@ -52,6 +52,7 @@ export function createActionToken({ secret, action, values, now }) {
       JSON.stringify({
         action,
         expires: now + TOKEN_LIFETIME_MS,
+        ...(requestId ? { requestId } : {}),
         values: Object.fromEntries(
           TOKEN_FIELDS.map((field) => [field, values[field]]),
         ),

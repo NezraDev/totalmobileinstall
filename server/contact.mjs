@@ -17,6 +17,7 @@ import {
   REQUEST_ACTION_PATH,
   requestActions,
 } from './requestActions.mjs';
+import { createDb, createLimiter } from './db.mjs';
 
 export const RESEND_FROM =
   'Total Mobile Install <amartin@totalmobileinstall.com>';
@@ -27,22 +28,35 @@ export function createContactHandler({
   send = fetch,
   now = Date.now,
   sendCopy = createGmailCopySender(env),
+  db = createDb(env),
 } = {}) {
   const origins = new Set(
     [env.URL || '', ...(env.ALLOWED_ORIGINS || '').split(',')]
       .map((s) => s.trim())
       .filter(Boolean),
   );
-  const attempts = new Map();
-  function limited(key, maximum) {
-    const time = now();
-    for (const [id, item] of attempts)
-      if (item.until <= time) attempts.delete(id);
-    if (!attempts.has(key)) {
-      if (attempts.size >= 10000) return true;
-      attempts.set(key, { count: 0, until: time + 15 * 60 * 1000 });
+  const { limited } = createLimiter({ db, now });
+  // A dedicated secret encrypts action links. RESEND_API_KEY is still accepted so
+  // links emailed before ACTION_TOKEN_SECRET was set keep working for their 7 days.
+  const tokenSecret = env.ACTION_TOKEN_SECRET || env.RESEND_API_KEY;
+  const readToken = (token) => {
+    for (const secret of [env.ACTION_TOKEN_SECRET, env.RESEND_API_KEY]) {
+      if (!secret) continue;
+      const payload = readActionToken({ secret, token, now: now() });
+      if (payload) return payload;
     }
-    return ++attempts.get(key).count > maximum;
+    return null;
+  };
+  async function saveSafely(label, task) {
+    if (!db) return null;
+    try {
+      return await task();
+    } catch (error) {
+      console.error(`[contact] ${label}`, {
+        errorType: error && typeof error.name === 'string' ? error.name : 'unknown',
+      });
+      return null;
+    }
   }
   const actionCooldowns = new Map();
   async function handleAction(request, ip) {
@@ -53,16 +67,12 @@ export function createContactHandler({
       });
     if (!['GET', 'POST'].includes(request.method) || !env.RESEND_API_KEY)
       return unavailable();
-    if (limited(`action:${ip}`, 40)) return unavailable();
+    if (await limited(`action:${ip}`, 40)) return unavailable();
     const token =
       request.method === 'GET'
         ? new URL(request.url).searchParams.get('t')
         : new URLSearchParams(await request.text()).get('t');
-    const payload = readActionToken({
-      secret: env.RESEND_API_KEY,
-      token,
-      now: now(),
-    });
+    const payload = readToken(token);
     // Links emailed before the service rename carry old IDs for up to 7 days.
     const service = findService(payload?.values.serviceId);
     if (!payload || !service) return unavailable();
@@ -118,6 +128,12 @@ export function createContactHandler({
         }),
       });
       if (!response.ok) throw new Error(`Resend status ${response.status}`);
+      if (payload.requestId)
+        await saveSafely('Action click could not be saved', () =>
+          db.updateRequest(payload.requestId, {
+            action_clicked: payload.action,
+          }),
+        );
       const until = now() + ACTION_COOLDOWN_MS;
       for (const [id, expires] of actionCooldowns)
         if (expires <= now()) actionCooldowns.delete(id);
@@ -172,7 +188,7 @@ export function createContactHandler({
       headers.Allow = 'POST, OPTIONS';
       return reply(405, { accepted: false });
     }
-    if (limited(`ip:${ip}`, 20)) {
+    if (await limited(`ip:${ip}`, 20)) {
       headers['Retry-After'] = '900';
       return reply(429, { accepted: false });
     }
@@ -218,13 +234,19 @@ export function createContactHandler({
       return reply(422, { accepted: false, fieldErrors });
     if (!env.RESEND_API_KEY) return reply(503, { accepted: false });
     if (
-      limited(
+      await limited(
         `email:${createHash('sha256').update(values.email.toLowerCase()).digest('hex')}`,
         5,
       )
     )
       return reply(429, { accepted: false });
     const service = findService(values.serviceId);
+    // Save first: if the email fails, the lead is still in the database for the team.
+    const savedId = await saveSafely('Request could not be saved', () =>
+      db.insertRequest(values),
+    );
+    const savedReply = () =>
+      reply(202, { accepted: true, requestId: savedId, copySent: false });
     const email = buildRequestEmail({ values, service, receivedAt: now() });
     // Stable for identical submissions within a 15-minute window; provider deduplicates retries.
     const idempotencyKey = createHash('sha256')
@@ -257,17 +279,21 @@ export function createContactHandler({
                 ? result.code
                 : 'unknown',
         });
-        return reply(502, { accepted: false });
+        return savedId ? savedReply() : reply(502, { accepted: false });
       }
       if (typeof result?.id !== 'string' || !result.id) {
         console.error('[contact] Resend returned no email ID', {
           status: response.status,
         });
-        return reply(502, { accepted: false });
+        return savedId ? savedReply() : reply(502, { accepted: false });
       }
+      if (savedId)
+        await saveSafely('Email status could not be saved', () =>
+          db.updateRequest(savedId, { email_sent: true }),
+        );
       // The team already has the request, so a failed customer copy never fails the booking.
       let copySent = false;
-      if (sendCopy && !limited(`copy:${idempotencyKey}`, 1)) {
+      if (sendCopy && !(await limited(`copy:${idempotencyKey}`, 1))) {
         try {
           await withCopyTimeout(
             Promise.resolve(
@@ -281,10 +307,11 @@ export function createContactHandler({
                       action,
                       `${env.ACTION_BASE_URL || requestOrigin}${REQUEST_ACTION_PATH}?t=${createActionToken(
                         {
-                          secret: env.RESEND_API_KEY,
+                          secret: tokenSecret,
                           action,
                           values,
                           now: now(),
+                          requestId: savedId,
                         },
                       )}`,
                     ]),
@@ -301,13 +328,17 @@ export function createContactHandler({
           });
         }
       }
-      return reply(202, { accepted: true, requestId: result.id, copySent });
+      return reply(202, {
+        accepted: true,
+        requestId: savedId || result.id,
+        copySent,
+      });
     } catch (error) {
       console.error('[contact] Resend request could not be completed', {
         errorType:
           error && typeof error.name === 'string' ? error.name : 'unknown',
       });
-      return reply(502, { accepted: false });
+      return savedId ? savedReply() : reply(502, { accepted: false });
     }
   };
 }

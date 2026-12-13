@@ -10,11 +10,13 @@
     "preview": "node scripts/preview.mjs",
     "check:seo": "node scripts/seo-check.mjs",
     "test:seo-browser": "node scripts/seo-browser-check.mjs",
-    "check": "node scripts/check-content.mjs && node scripts/integration-check.mjs && npm run test:email && npm run test:chatbot",
+    "check": "node scripts/check-content.mjs && node scripts/integration-check.mjs && npm run test:email && npm run test:backend && npm run test:chatbot",
     "test:browser": "node scripts/browser-check.mjs",
     "start:email": "node --env-file-if-exists=.env.local server/contact.mjs",
     "test:email": "node scripts/email-server-check.mjs",
-    "test:chatbot": "node scripts/chatbot-check.mjs"
+    "test:chatbot": "node scripts/chatbot-check.mjs",
+    "test:backend": "node scripts/backend-check.mjs",
+    "admin:hash": "node scripts/hash-admin-password.mjs"
   },
   "dependencies": {
     "@fontsource/manrope": "^5.2.8",

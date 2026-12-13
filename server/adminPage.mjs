@@ -235,7 +235,7 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 <button class="${C.navItem}" data-nav="requests" data-status="" id="nav-requests">${ICON.inbox}<span>All requests</span><span class="${C.navCount}" data-count="total" hidden></span></button>
 <button class="${C.navItem}" data-nav="calendar" id="nav-calendar">${ICON.calendar}<span>Calendar</span></button>
 <button class="${C.navItem}" data-nav="jobs" id="nav-jobs">${ICON.jobs}<span>Jobs</span></button>
-<p class="${sectionLabel}">By status</p>
+<p class="${sectionLabel}" id="nav-status-title">By status</p>
 <div id="nav-statuses"></div>
 <div id="nav-admin">
 <p class="${sectionLabel}">Administration</p>
@@ -523,8 +523,8 @@ const script = `
 var C=__C__,ICON=__ICON__;
 var $=function(id){return document.getElementById(id)};
 var $$=function(sel,root){return [].slice.call((root||document).querySelectorAll(sel))};
-var LABELS={'requests.view':'View requests','requests.edit':'Edit status and notes','requests.delete':'Delete requests','team.manage':'Manage team','schedule.manage':'Edit booking schedule and technicians'};
-var ROLE_HELP={viewer:'Viewer: can see requests.',editor:'Editor: can see requests and update their status and notes.',manager:'Manager: full access to requests, and can invite and manage the team.',custom:'Custom: choose exactly what this person can do.'};
+var LABELS={'requests.view':'View requests','requests.edit':'Edit status and notes','requests.delete':'Delete requests','team.manage':'Manage team','schedule.manage':'Edit booking schedule and technicians','jobs.own':'See and finish their own jobs'};
+var ROLE_HELP={viewer:'Viewer: can see requests.',editor:'Editor: can see requests and update their status and notes.',manager:'Manager: full access to requests, and can invite and manage the team.',technician:'Technician: sees only the jobs they are assigned to, with addresses and photos, and can mark them done. Link their sign-in email to their name in Settings, Technicians.',custom:'Custom: choose exactly what this person can do.'};
 // Spam is no longer shown in the admin; a request already marked spam keeps that status.
 var STATUSES=['new','contacted','booked','closed'];
 // Shown names. The stored status stays 'closed'; the team sees it as Done.
@@ -546,7 +546,7 @@ function nameOf(email){return cap(String(email||'').split('@')[0].split(/[._-]/)
 function roleChip(role){return el('span',{class:C.role+' '+(role==='superadmin'?C.roleSuper:C.roleOther),text:role})}
 function pill(kind,text){return el('span',{class:C.pill+' '+C.status[kind],text:text})}
 function selectBox(select){return el('span',{class:C.selectWrap},[select,el('span',{class:C.selectIcon,html:ICON.chev})])}
-function roleOptions(select,selected){select.textContent='';['viewer','editor','manager','custom'].forEach(function(r){var o=el('option',{value:r,text:cap(r)});if(r===selected)o.selected=true;select.appendChild(o)})}
+function roleOptions(select,selected){select.textContent='';['viewer','editor','technician','manager','custom'].forEach(function(r){var o=el('option',{value:r,text:cap(r)});if(r===selected)o.selected=true;select.appendChild(o)})}
 function permBoxes(box,checked){box.textContent='';me.allPermissions.forEach(function(p){var c=el('input',{type:'checkbox',value:p,class:C.check});c.checked=checked.indexOf(p)>=0;if(!can(p))c.disabled=true;box.appendChild(el('label',{class:C.permLabel},[c,el('span',{text:LABELS[p]})]))})}
 function chosen(box){return $$('input:checked',box).map(function(c){return c.value})}
 function say(node,kind,text){node.className=kind==='ok'?C.savedOk:kind==='bad'?C.savedBad:C.saved;node.textContent=text}
@@ -582,14 +582,20 @@ function enterApp(){
   $('tab-team').hidden=!can('team.manage');$('nav-admin').hidden=!can('team.manage');
   var viewing=can('requests.view');$('inbox-btn').hidden=!viewing;$('cal-btn').hidden=!viewing;$('search-wrap').hidden=!viewing;
   buildStatusNav();applyPrefs();if(viewing)loadTechs();
+  // Technician accounts: only My jobs (and their profile and display settings).
+  techOnly=!viewing&&can('jobs.own');
+  ['nav-overview','nav-requests','nav-statuses','nav-status-title','schedule-card','tech-card'].forEach(function(id){if($(id))$(id).hidden=techOnly});
+  $('nav-jobs').querySelector('span').textContent=techOnly?'My jobs':'Jobs';
   var at=readPath();
-  var page=at.page||(at.request?'requests':(viewing?prefs.home:'overview')),status=STATUSES.indexOf(at.status)>=0?at.status:'';
+  var page=at.page||(at.request?(techOnly?'jobs':'requests'):(techOnly?'jobs':viewing?prefs.home:'overview')),status=STATUSES.indexOf(at.status)>=0?at.status:'';
+  if(techOnly&&['jobs','profile','settings'].indexOf(page)<0)page='jobs';
   if(page==='team'&&!can('team.manage'))page='overview';
-  if(['requests','calendar','board','jobs'].indexOf(page)>=0&&!viewing)page='overview';
-  $('nav-board').hidden=!viewing;$('nav-calendar').hidden=!viewing;$('nav-jobs').hidden=!viewing;
+  if(['requests','calendar','board'].indexOf(page)>=0&&!viewing)page=techOnly?'jobs':'overview';
+  if(page==='jobs'&&!viewing&&!techOnly)page='overview';
+  $('nav-board').hidden=!viewing;$('nav-calendar').hidden=!viewing;$('nav-jobs').hidden=!viewing&&!techOnly;
   go(page,status,{replace:true});
   // A shared /admin/request/<id> link: the page underneath, then the request on top.
-  if(at.request&&viewing)openRequestById(at.request,false);
+  if(at.request&&(viewing||techOnly))openRequestById(at.request,false);
   loadStats();startRefresh();
 }
 // Admin addresses: /admin/board, /admin/requests/new, /admin/request/<id> (no #).
@@ -726,34 +732,43 @@ function renderInsights(){
 }
 
 // ---- jobs: one technician's day ----
-var jobs={day:'',tech:''};
-try{jobs.tech=localStorage.getItem('tmi-jobs-tech')||''}catch(e){}
+var jobs={day:'',tech:null};
+try{var savedTech=localStorage.getItem('tmi-jobs-tech');if(savedTech!==null)jobs.tech=savedTech}catch(e){}
+function jobCard(r,asap){
+  var name=el('button',{type:'button',class:'text-left font-display text-lg font-semibold hover:text-royal',text:r.full_name});name.onclick=function(){openRequest(r)};
+  return el('article',{class:C.card+' grid gap-3 p-4 sm:grid-cols-[8.5rem_minmax(0,1fr)_auto] sm:items-start sm:p-5'},[
+    asap?el('div',{},[el('span',{class:'block font-display text-base font-semibold text-signal',text:'As soon as possible'}),el('span',{class:'block text-[13px] text-muted',text:'Urgent · '+ago(r.created_at)})])
+      :el('div',{},[el('span',{class:'block font-display text-base font-semibold tabular-nums',text:r.window_time||''}),el('span',{class:'block text-[13px] text-muted',text:r.window_name||''})]),
+    el('div',{class:'min-w-0'},[
+      el('div',{class:'flex flex-wrap items-center gap-2'},[name,asap?el('span',{class:C.flag,text:'Urgent'}):pill(confirmed(r)?'booked':'contacted',confirmed(r)?'Confirmed':'Requested')]),
+      el('p',{class:'mt-0.5 text-sm',text:r.service_name+' · '+r.vehicle}),
+      el('a',{class:C.contact+' mt-1.5 text-sm',href:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(r.location),target:'_blank',rel:'noopener'},[r.location]),
+      el('p',{class:'mt-1.5 text-[13px] font-semibold '+(r.technician_names.length?'text-navy':'text-[#8a5300]'),text:r.technician_names.length?r.technician_names.join(', '):'No technician yet'}),
+      r.photo_count?el('p',{class:'mt-1 text-[13px] text-muted',text:r.photo_count+' photo'+(r.photo_count===1?'':'s')+' from the customer'}):null,
+      r.notes?el('p',{class:'mt-2 rounded-lg bg-canvas px-3 py-2 text-[13px] whitespace-pre-wrap',text:r.notes}):null]),
+    el('a',{class:C.secondary+' '+C.small+' justify-self-start',href:'tel:'+r.phone,html:ICON.phone},[' Call'])]);
+}
 function loadJobs(){
   if(!jobs.day)jobs.day=todayCentral();
+  // First visit: open on your own jobs when your account is linked to a technician.
+  if(jobs.tech===null)jobs.tech=me&&me.technicianId?me.technicianId:'';
   var sel=$('jobs-tech'),keep=jobs.tech;sel.textContent='';
-  [['','All technicians'],['none','Not assigned yet']].concat((techCache||[]).filter(function(t){return t.active}).map(function(t){return [t.id,t.name]})).forEach(function(o){sel.appendChild(el('option',{value:o[0],text:o[1]}))});
-  sel.value=keep;if(sel.value!==keep){jobs.tech='';sel.value=''}
+  [['','All technicians'],['none','Not assigned yet']].concat((techCache||[]).filter(function(t){return t.active}).map(function(t){return [t.id,t.name+(me&&t.id===me.technicianId?' (you)':'')]})).forEach(function(o){sel.appendChild(el('option',{value:o[0],text:o[1]}))});
+  sel.value=keep;if(sel.value!==keep&&techCache){jobs.tech='';sel.value=''}
+  sel.closest('label').hidden=techOnly;
   if(!techCache)loadTechs().then(function(){if(current==='jobs'&&techCache)loadJobs()});
   var d=jobs.day,t=todayCentral();
   $('jobs-title').textContent=(d===t?'Today, ':d===addDay(t,1)?'Tomorrow, ':'')+dayLabel(d);
   $('jobs-error').textContent='';var list=$('jobs-list');list.setAttribute('aria-busy','true');
-  api('/api/admin/appointments?from='+d+'&to='+d).then(function(b){list.removeAttribute('aria-busy');
+  api('/api/admin/jobs?date='+d+(techOnly?'':'&tech='+encodeURIComponent(jobs.tech))).then(function(b){list.removeAttribute('aria-busy');
     if(b.status===401)return start();
     if(!b.rows){$('jobs-error').textContent=b.error||'Could not load the jobs.';return}
-    var rows=b.rows.filter(function(r){var ids=r.technician_ids||[];return !jobs.tech||(jobs.tech==='none'?!ids.length:ids.indexOf(jobs.tech)>=0)});
     list.textContent='';
-    if(!rows.length){list.appendChild(el('div',{class:C.card},[emptyState('No jobs','Nothing booked '+(jobs.tech?'for this technician ':'')+'on this day.')]));return}
-    rows.forEach(function(r){
-      var name=el('button',{type:'button',class:'text-left font-display text-lg font-semibold hover:text-royal',text:r.full_name});name.onclick=function(){openRequest(r)};
-      list.appendChild(el('article',{class:C.card+' grid gap-3 p-4 sm:grid-cols-[8.5rem_minmax(0,1fr)_auto] sm:items-start sm:p-5'},[
-        el('div',{},[el('span',{class:'block font-display text-base font-semibold tabular-nums',text:r.window_time||''}),el('span',{class:'block text-[13px] text-muted',text:r.window_name||''})]),
-        el('div',{class:'min-w-0'},[
-          el('div',{class:'flex flex-wrap items-center gap-2'},[name,pill(confirmed(r)?'booked':'contacted',confirmed(r)?'Confirmed':'Requested')]),
-          el('p',{class:'mt-0.5 text-sm',text:r.service_name+' · '+r.vehicle}),
-          el('a',{class:C.contact+' mt-1.5 text-sm',href:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(r.location),target:'_blank',rel:'noopener'},[r.location]),
-          el('p',{class:'mt-1.5 text-[13px] font-semibold '+(r.technician_names.length?'text-navy':'text-[#8a5300]'),text:r.technician_names.length?r.technician_names.join(', '):'No technician yet'}),
-          r.notes?el('p',{class:'mt-2 rounded-lg bg-canvas px-3 py-2 text-[13px] whitespace-pre-wrap',text:r.notes}):null]),
-        el('a',{class:C.secondary+' '+C.small+' justify-self-start',href:'tel:'+r.phone,html:ICON.phone},[' Call'])]))});
+    if(techOnly&&!b.me){list.appendChild(el('div',{class:C.card},[emptyState('Your account isn’t linked yet','Ask the owner to add your sign-in email to your name in Settings, Technicians.')]));return}
+    if(b.asap.length){list.appendChild(el('h3',{class:'mt-1 text-xs font-semibold tracking-[0.08em] text-signal uppercase',text:'Urgent, no time set'}));b.asap.forEach(function(r){list.appendChild(jobCard(r,true))});
+      list.appendChild(el('h3',{class:'mt-3 text-xs font-semibold tracking-[0.08em] text-muted uppercase',text:'Booked for this day'}))}
+    if(!b.rows.length){list.appendChild(el('div',{class:C.card},[emptyState('No jobs',techOnly?'Nothing booked for you on this day.':'Nothing booked '+(jobs.tech?'for this technician ':'')+'on this day.')]));return}
+    b.rows.forEach(function(r){list.appendChild(jobCard(r,false))});
   });
 }
 $('jobs-tech').onchange=function(){jobs.tech=$('jobs-tech').value;try{localStorage.setItem('tmi-jobs-tech',jobs.tech)}catch(e){}loadJobs()};
@@ -781,7 +796,7 @@ function requestItem(r){
 }
 
 // ---- request side panel ----
-var drawerR=null,drawerFrom=null;
+var drawerR=null,drawerFrom=null,techOnly=false;
 function openRequest(r,fromAddress){
   var path='/admin/request/'+r.id;
   if(!fromAddress&&location.pathname!==path)history[$('drawer').open?'replaceState':'pushState'](null,'',path);
@@ -844,10 +859,10 @@ function renderDrawer(){
   var flags=[];
   if(r.action_clicked)flags.push(el('span',{class:C.flag,text:'Customer clicked '+r.action_clicked+' in their email'}));
   if(!r.email_sent)flags.push(el('span',{class:C.flag,text:'Team email was not sent'}));
-  if(flags.length)main.appendChild(el('div',{class:'flex flex-wrap gap-1.5'},flags));
+  if(flags.length&&!techOnly)main.appendChild(el('div',{class:'flex flex-wrap gap-1.5'},flags));
 
   // Next step: the appointment or the quote, whichever applies.
-  var ap=apptBox(r),qb=quoteBox(r);
+  var ap=apptBox(r),qb=techOnly?null:quoteBox(r);
   if(ap)main.appendChild(ap);
   if(qb)main.appendChild(qb);
 
@@ -858,14 +873,20 @@ function renderDrawer(){
     fact('Location',el('a',{class:C.contact,href:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(r.location),target:'_blank',rel:'noopener'},[r.location])),
     fact('Request type',r.request_type_label),
     showTime?fact('Requested time',whenText(r)):null])]));
+  if(r.photo_count){
+    var grid=el('div',{class:'grid grid-cols-2 gap-2 sm:grid-cols-4'});
+    for(var n=1;n<=r.photo_count;n++){var src='/api/admin/requests/'+r.id+'/photos/'+n;
+      grid.appendChild(el('a',{href:src,target:'_blank',rel:'noopener',class:'group block aspect-square overflow-hidden rounded-lg border border-line bg-canvas focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-royal/30','aria-label':'Open photo '+n+' full size'},[el('img',{src:src,alt:'Damage photo '+n+' from '+r.full_name,loading:'lazy',class:'size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]'})]))}
+    main.appendChild(sec('Photos from the customer',[grid,el('p',{class:'mt-2 text-xs text-muted',text:'Tap a photo to see it full size.'})]));
+  }
   main.appendChild(sec('Customer',[el('dl',{class:C.facts},[
     fact('Phone',el('a',{class:C.contact,href:'tel:'+r.phone},[r.phone])),
     fact('Email',el('a',{class:C.contact,href:'mailto:'+r.email},[r.email])),
-    fact('Heard about us',HEARD[r.heard_from]?HEARD[r.heard_from]+(r.heard_from_detail?': '+r.heard_from_detail:''):'Not answered')])]));
+    techOnly?null:fact('Heard about us',HEARD[r.heard_from]?HEARD[r.heard_from]+(r.heard_from_detail?': '+r.heard_from_detail:''):'Not answered')])]));
   if(r.message)main.appendChild(sec('Message from the customer',[el('p',{class:'max-w-[70ch] whitespace-pre-wrap text-[15px] leading-relaxed',text:r.message})]));
 
-  // Team notes, saved on their own.
-  if(edit){
+  // Team notes, saved on their own (technicians can add notes to their jobs).
+  if(edit||techOnly){
     var notes=el('textarea',{class:C.textarea,'aria-label':'Team notes for '+r.full_name,maxlength:'2000',placeholder:'e.g. Called Tuesday, customer prefers mornings'});notes.value=r.notes||'';
     var nStatus=el('span',{class:C.saved,role:'status'});
     var nSave=el('button',{type:'button',class:C.secondary+' '+C.small,text:'Save notes'});
@@ -888,8 +909,16 @@ function renderDrawer(){
           if(!b.row){select.value=r.status;say(sStatus,'bad',b.error||'Could not save');return}
           Object.assign(r,b.row);toast(r.full_name+' moved to '+label(r.status)+emailNote(b.emailed,'confirmation',r.email)+emailNote(b.reviewed,'review request',r.email),b.emailed==='failed'||b.reviewed==='failed');redraw(r)})})};
     side.appendChild(sec('Status',[selectBox(select),sStatus,el('p',{class:'mt-2 text-xs text-muted',text:'Saves as soon as you change it.'})]));
+  }else if(techOnly&&r.status==='booked'){
+    var finish=el('button',{type:'button',class:C.primary+' '+C.small,text:'Mark job done'});
+    finish.onclick=function(){var ask=statusAsk(r,'closed');confirmBox(ask).then(function(yes){if(!yes)return;busy(finish,true);
+      api('/api/admin/requests/'+r.id,'PATCH',{status:'closed'}).then(function(b){busy(finish,false);if(b.status===401)return start();
+        if(!b.row){toast(b.error||'Could not save',true);return}Object.assign(r,b.row);toast('Job done'+emailNote(b.reviewed,'review request',r.email),b.reviewed==='failed');redraw(r)})})};
+    // At the top, where a technician on a phone sees it first.
+    head.lastChild.insertBefore(finish,head.lastChild.firstChild);
+    side.appendChild(sec('Status',[pill(r.status,label(r.status)),el('p',{class:'mt-2 text-xs text-muted',text:'Use Mark job done at the top when the work is finished. The customer gets a thank-you with review links.'})]));
   }else side.appendChild(sec('Status',[pill(r.status,label(r.status))]));
-  side.appendChild(sec('Technicians',[techPicker(r,function(){redraw(r)})]));
+  side.appendChild(sec('Technicians',[techOnly?el('p',{class:'text-sm font-semibold text-navy',text:(r.technician_names||[]).join(', ')||'No technician yet'}):techPicker(r,function(){redraw(r)})]));
   if(can('requests.delete')){
     var del=el('button',{class:C.dangerSoft+' '+C.small+' w-full',type:'button',text:'Delete request'});
     del.onclick=function(){confirmBox({title:'Delete this request?',text:'The request from '+r.full_name+' will be removed for everyone. This cannot be undone.',ok:'Delete request',danger:true}).then(function(yes){if(!yes)return;busy(del,true);api('/api/admin/requests/'+r.id,'DELETE').then(function(b){busy(del,false);if(b.ok){toast('Request deleted');closeDrawer();redraw(r)}else toast(b.error||'Could not delete',true)})})};
@@ -1000,6 +1029,7 @@ function afterAppt(r,b,message,what){
 }
 function apptBox(r){
   if(!slotOf(r)||HOLDING.indexOf(r.status)<0)return null;
+  if(techOnly)return el('div',{class:'rounded-xl border border-line bg-white p-4'},[el('span',{class:'block text-xs font-semibold text-muted',text:'Appointment'}),el('span',{class:'mt-0.5 block font-semibold',text:whenText(r)})]);
   var booked=r.status==='booked',slot=slotOf(r);
   var notes=[booked?(r.confirmed_slot===slot?'Confirmation emailed.':'Confirmed. No confirmation email sent for this time.'):'Not confirmed yet. Confirming emails the customer.'];
   if(booked&&r.reminder_sent_for===slot)notes.push('Reminder sent.');
@@ -1158,6 +1188,7 @@ function boardCard(r){
       r.request_type==='urgent'?el('span',{class:C.flag+' shrink-0',text:'Urgent'}):null]),
     el('p',{class:'mt-1.5 truncate text-[13px] text-ink-2',text:r.vehicle}),
     el('p',{class:'truncate text-xs text-muted',text:r.location}),
+    r.photo_count?el('p',{class:'mt-1.5 text-xs font-semibold text-muted',text:r.photo_count+' photo'+(r.photo_count===1?'':'s')}):null,
     r.request_type==='quotation'&&r.quote&&r.quote.sent_at?el('p',{class:'mt-2 inline-flex max-w-full items-center gap-1.5 rounded-md bg-[#fff7dc] px-2 py-1 text-xs font-semibold text-[#7a4b00]',text:'Quote sent · '+usd(r.quote.total_cents)}):null,
     slot?el('p',{class:'mt-2 inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold '+(r.status==='booked'?'bg-[#ddf4e6] text-[#0b6b34]':'bg-[#eef1ff] text-navy')},[el('span',{class:'shrink-0',html:ICON.calendar}),el('span',{class:'truncate',text:fmt(r.preferred_date+'T12:00:00Z',{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'})+' · '+(r.window_time||'')})]):null,
     el('div',{class:'mt-2 flex items-center justify-between gap-2 border-t border-line pt-2'},[
@@ -1254,13 +1285,23 @@ function renderTechSettings(){
   techEdit.forEach(function(t,i){
     var name=el('input',{class:C.input,type:'text',maxlength:'60',value:t.name,'aria-label':'Technician '+(i+1)+' name'});
     name.oninput=function(){t.name=name.value};
+    // How this person signs in: the owner's (superadmin) account, or their own email.
+    var email=el('input',{class:C.input,type:'email',maxlength:'254',value:t.owner?'':(t.email||''),placeholder:t.owner?'Owner sign-in':'Sign-in email (optional)','aria-label':'Sign-in email for '+(t.name||'technician '+(i+1))});
+    if(t.owner)email.setAttribute('data-locked','true');email.oninput=function(){t.email=email.value.trim()};
+    var own=el('input',{type:'checkbox',class:C.check});own.checked=!!t.owner;
+    own.onchange=function(){techEdit.forEach(function(x){x.owner=false});t.owner=own.checked;if(t.owner)t.email='';renderTechSettings()};
     var del=el('button',{type:'button',class:C.schedIconBtn,'aria-label':'Remove '+t.name,html:ICON.close});
     del.onclick=function(){techEdit.splice(i,1);renderTechSettings()};
-    box.appendChild(el('div',{class:'flex items-center gap-2'},[el('span',{class:'grid size-10 shrink-0 place-items-center rounded-full bg-navy text-xs font-bold text-white','aria-hidden':'true',text:initials(t.name)}),el('span',{class:'min-w-0 flex-1'},[name]),del]));
+    box.appendChild(el('div',{class:'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-line p-3 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_auto_auto]'},[
+      el('span',{class:'grid size-10 shrink-0 place-items-center rounded-full bg-navy text-xs font-bold text-white','aria-hidden':'true',text:initials(t.name)}),
+      el('span',{class:'min-w-0'},[name]),
+      el('span',{class:'col-span-3 min-w-0 sm:col-span-1'},[email]),
+      el('label',{class:C.permLabel+' col-span-2 sm:col-span-1'},[own,'Owner']),
+      del]));
   });
-  $$('input,button',$('tech-card')).forEach(function(n){n.disabled=!edit});
+  $$('input,button',$('tech-card')).forEach(function(n){n.disabled=!edit||n.getAttribute('data-locked')==='true'});
 }
-function loadTechSettings(){$('tech-error').textContent='';loadTechs().then(function(list){if(!list){$('tech-error').textContent='Could not load the technicians.';return}techEdit=list.filter(function(t){return t.active}).map(function(t){return {id:t.id,name:t.name}});renderTechSettings()})}
+function loadTechSettings(){$('tech-error').textContent='';loadTechs().then(function(list){if(!list){$('tech-error').textContent='Could not load the technicians.';return}techEdit=list.filter(function(t){return t.active}).map(function(t){return {id:t.id,name:t.name,email:t.email||'',owner:!!t.owner}});renderTechSettings()})}
 $('tech-add-form').onsubmit=function(e){e.preventDefault();var v=$('tech-new').value.trim();if(!v)return $('tech-new').focus();techEdit.push({name:v});$('tech-new').value='';renderTechSettings();$('tech-new').focus()};
 $('tech-save').onclick=function(){var b=$('tech-save');busy(b,true);$('tech-error').textContent='';
   api('/api/admin/technicians','PUT',{technicians:techEdit}).then(function(res){busy(b,false);

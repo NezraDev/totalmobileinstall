@@ -87,7 +87,7 @@ ${rows.map((row, index) => detailRow(row, index === rows.length - 1)).join('\n')
 </table>
 </td></tr>`;
 
-export function buildRequestEmail({ values, service, receivedAt, schedule }) {
+export function buildRequestEmail({ values, service, receivedAt, schedule, photoCount = 0 }) {
   const preferredDate = formatPreferred(values, schedule);
   const heard = heardText(values.heardFrom, values.heardFromDetail);
   const message = values.message || 'None provided';
@@ -116,6 +116,7 @@ export function buildRequestEmail({ values, service, receivedAt, schedule }) {
     },
     { label: 'Preferred date', value: preferredDate },
     ...(heard ? [{ label: 'Heard about us', value: heard }] : []),
+    ...(photoCount ? [{ label: 'Photos', value: `${photoCount} attached` }] : []),
   ];
   const confirmation =
     'This is a request; the appointment requires confirmation.';
@@ -130,6 +131,7 @@ export function buildRequestEmail({ values, service, receivedAt, schedule }) {
     `Location: ${values.location}`,
     `Preferred date: ${preferredDate}`,
     heard && `Heard about us: ${heard}`,
+    photoCount && `Photos: ${photoCount} attached`,
     `Message: ${message}`,
     confirmation,
   ]

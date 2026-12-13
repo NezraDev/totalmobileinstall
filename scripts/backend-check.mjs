@@ -217,7 +217,7 @@ const contactRequest = (body = valid) =>
   const boss = bossLogin.cookie;
   const bossMe = await (await call('/api/admin/me', { cookie: boss })).json();
   assert.equal(bossMe.role, 'superadmin');
-  assert.deepEqual(bossMe.permissions, ['requests.view', 'requests.edit', 'requests.delete', 'team.manage', 'schedule.manage']);
+  assert.deepEqual(bossMe.permissions, ['requests.view', 'requests.edit', 'requests.delete', 'team.manage', 'schedule.manage', 'jobs.own']);
   const bossId = db.tables.admin_users[0].id;
   assert.equal(db.tables.admin_sessions[0].token_hash.length, 64, 'Only a hash of the session token is stored');
 
@@ -959,4 +959,94 @@ const contactRequest = (body = valid) =>
   assert.deepEqual(stats.sources, { website: 0, facebook: 1, referral: 1, other: 0 });
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians, quotations, review requests, quote follow-ups and request links.');
+// 15. Damage photos and Technician accounts.
+{
+  const { readPhotos } = await import('../server/photos.mjs');
+  const { hashAdminPassword } = await import('../server/admin.mjs');
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(2000, 7)]);
+  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(3000, 9)]);
+  const url = (type, bytes) => `data:image/${type};base64,${bytes.toString('base64')}`;
+  assert.equal(readPhotos([url('jpeg', jpeg), url('webp', webp)]).list.length, 2);
+  assert.ok(readPhotos([url('png', jpeg)]).error, 'Only WebP or JPEG');
+  assert.ok(readPhotos([url('webp', jpeg)]).error, 'Bytes must match the type');
+  assert.ok(readPhotos(Array(5).fill(url('jpeg', jpeg))).error, 'At most 4');
+  assert.ok(readPhotos([url('jpeg', Buffer.concat([jpeg, Buffer.alloc(420 * 1024)]))]).error, 'At most 400 KB each');
+
+  const db = fakeDb();
+  const sent = [];
+  const contact = createContactHandler({
+    env: { ALLOWED_ORIGINS: origin, RESEND_API_KEY: 'k', ACTION_TOKEN_SECRET: 'a' },
+    db,
+    send: async (_u, options) => {
+      sent.push(JSON.parse(options.body));
+      return Response.json({ id: 'resend-id' });
+    },
+    sendCopy: null,
+  });
+  const withPhotos = await contact(contactRequest({ ...valid, email: 'pics@example.test', photos: [url('jpeg', jpeg), url('webp', webp)] }));
+  assert.equal(withPhotos.status, 202);
+  const saved = db.rows[0];
+  assert.deepEqual(saved.photos, [`${saved.id}/1.jpg`, `${saved.id}/2.webp`]);
+  assert.equal(db.files.get(`${saved.id}/2.webp`).type, 'image/webp');
+  assert.equal(sent[0].attachments.length, 2, 'Photos attached to the team email');
+  assert.equal(sent[0].attachments[0].filename, 'photo-1.jpg');
+  assert.match(sent[0].text, /Photos: 2 attached/);
+  const bad = await contact(contactRequest({ ...valid, email: 'bad@example.test', photos: ['data:image/jpeg;base64,AAAA'] }));
+  assert.equal(bad.status, 422);
+  assert.ok((await bad.json()).fieldErrors.photos);
+  assert.equal((await contact(contactRequest({ ...valid, email: 'big@example.test', message: 'x'.repeat(2000), location: 'y'.repeat(150), photos: [], website: '', extra: 'z'.repeat(20000) }))).status, 413, 'Text fields stay under 16 KB');
+
+  // Technician account: Kentrell, linked by his sign-in email.
+  const env = { SUPERADMIN_EMAIL: 'owner@example.test', ADMIN_PASSWORD: 'owner password 12' };
+  const admin = createAdminHandler({ env, db, sendMail: async () => {} });
+  const call = (path, init = {}, ip = '10.3.3.3') =>
+    admin(new Request(`https://site.test${path}`, { ...init, headers: { Origin: 'https://site.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), ip);
+  const signIn = async (email, password, ip) => {
+    const res = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email, password }) }, ip);
+    return { cookie: res.headers.get('set-cookie').split(';')[0] };
+  };
+  const owner = await signIn(env.SUPERADMIN_EMAIL, env.ADMIN_PASSWORD);
+  assert.equal((await (await call('/api/admin/me', { headers: owner })).json()).technicianId, 'calvin-washington', 'The owner is Calvin');
+  await db.insert('admin_users', { email: 'kentrell@example.test', password_hash: hashAdminPassword('kentrell password 1'), role: 'technician', permissions: ['jobs.own'] });
+  await call('/api/admin/technicians', { method: 'PUT', headers: owner, body: JSON.stringify({ technicians: [{ id: 'calvin-washington', name: 'Calvin Washington', owner: true }, { id: 'kentrell-foster', name: 'Kentrell Foster', email: 'Kentrell@example.test' }] }) });
+  const kent = await signIn('kentrell@example.test', 'kentrell password 1', '10.3.3.4');
+  const kentMe = await (await call('/api/admin/me', { headers: kent })).json();
+  assert.deepEqual(kentMe.permissions, ['jobs.own']);
+  assert.equal(kentMe.technicianId, 'kentrell-foster');
+
+  let day = addDays(centralNow().date, 2);
+  while (!dateOpen(day)) day = addDays(day, 1);
+  const mine = await db.insertRequest({ requestType: 'appointment', fullName: 'Kent Job', phone: '5045550170', email: 'kj@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: 'Metairie', preferredDate: day, preferredWindow: '0700-1000', heardFrom: 'facebook' });
+  await db.updateRequest(mine, { technician_ids: ['kentrell-foster'], status: 'booked', photos: [`${saved.id}/1.jpg`], quote: { items: [], total_cents: 9900 } });
+  const theirs = await db.insertRequest({ requestType: 'appointment', fullName: 'Calvin Job', phone: '5045550171', email: 'cj@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: 'x', preferredDate: day, preferredWindow: '1000-1300' });
+  await db.updateRequest(theirs, { technician_ids: ['calvin-washington'] });
+  const urgent = await db.insertRequest({ requestType: 'urgent', fullName: 'Rush Job', phone: '5045550172', email: 'rj@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: 'x' });
+  await db.updateRequest(urgent, { technician_ids: ['kentrell-foster'] });
+
+  const myDay = await (await call(`/api/admin/jobs?date=${day}&tech=calvin-washington`, { headers: kent })).json();
+  assert.deepEqual(myDay.rows.map((r) => r.full_name), ['Kent Job'], 'Only his own, whatever he asks for');
+  assert.deepEqual(myDay.asap.map((r) => r.full_name), ['Rush Job'], 'Urgent jobs with no time');
+  assert.equal(myDay.rows[0].quote, undefined, 'No prices for technicians');
+  assert.equal(myDay.rows[0].heard_from, undefined);
+  const ownerDay = await (await call(`/api/admin/jobs?date=${day}&tech=calvin-washington`, { headers: owner })).json();
+  assert.deepEqual(ownerDay.rows.map((r) => r.full_name), ['Calvin Job']);
+  assert.equal((await call(`/api/admin/requests/${theirs}`, { headers: kent })).status, 404, 'Not his job');
+  assert.equal((await call(`/api/admin/requests/${mine}`, { headers: kent })).status, 200);
+  assert.equal((await call('/api/admin/stats', { headers: kent })).status, 403);
+  assert.equal((await call('/api/admin/requests', { headers: kent })).status, 403);
+  const photo = await call(`/api/admin/requests/${mine}/photos/1`, { headers: kent });
+  assert.equal(photo.status, 200);
+  assert.equal(photo.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await call(`/api/admin/requests/${mine}/photos/2`, { headers: kent })).status, 404);
+  assert.equal((await call(`/api/admin/requests/${theirs}/photos/1`, { headers: kent })).status, 404);
+  const kPatch = (id, body) => call(`/api/admin/requests/${id}`, { method: 'PATCH', headers: kent, body: JSON.stringify(body) });
+  assert.equal((await kPatch(mine, { technicians: ['calvin-washington'] })).status, 403);
+  assert.equal((await kPatch(mine, { status: 'new' })).status, 403);
+  assert.equal((await kPatch(theirs, { notes: 'x' })).status, 404);
+  assert.equal((await kPatch(mine, { notes: 'Arrived 7:20' })).status, 200);
+  const finished = await (await kPatch(mine, { status: 'closed' })).json();
+  assert.equal(finished.row.status, 'closed', 'He can mark his booked job done');
+  assert.equal((await call('/api/admin/team/invites', { method: 'POST', headers: owner, body: JSON.stringify({ email: 'newtech@example.test', role: 'technician' }) })).status, 201, 'Technician is an invitable role');
+}
+
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians, quotations, review requests, quote follow-ups, request links, damage photos and technician accounts.');

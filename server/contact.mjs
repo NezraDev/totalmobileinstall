@@ -20,6 +20,11 @@ import {
 } from './requestActions.mjs';
 import { createDb, createLimiter } from './db.mjs';
 import { loadSchedule } from './schedule.mjs';
+import { readPhotos, storePhotos } from './photos.mjs';
+
+// Up to 4 compressed photos travel with the request; everything else stays under 16 KB.
+const MAX_BODY = 1_700_000;
+const MAX_FIELDS = 16384;
 
 /** Where new requests and team notices go. */
 export const TEAM_TO = ['quotes@totalmobileglass.com', 'amartin@totalmobileglass.com'];
@@ -203,7 +208,7 @@ export function createContactHandler({
     let payload;
     try {
       const text = await request.text();
-      if (Buffer.byteLength(text) > 16384)
+      if (Buffer.byteLength(text) > MAX_BODY)
         return reply(413, { accepted: false });
       payload = JSON.parse(text);
     } catch {
@@ -219,6 +224,12 @@ export function createContactHandler({
     )
       return reply(400, { accepted: false });
     if (payload.website) return reply(422, { accepted: false });
+    const { photos: rawPhotos, ...fields } = payload;
+    if (Buffer.byteLength(JSON.stringify(fields)) > MAX_FIELDS)
+      return reply(413, { accepted: false });
+    const photos = readPhotos(rawPhotos);
+    if (photos.error)
+      return reply(422, { accepted: false, fieldErrors: { photos: photos.error } });
     const values = normalizedPayload(payload);
     // The owner's current booking schedule (admin Settings), or the defaults.
     const schedule = await loadSchedule(db);
@@ -270,9 +281,17 @@ export function createContactHandler({
         });
       }
     }
+    // Photos go to private storage once the request has its id.
+    if (savedId && photos.list.length) {
+      const paths = await storePhotos(db, savedId, photos.list);
+      if (paths.length)
+        await saveSafely('Photo list could not be saved', () =>
+          db.updateRequest(savedId, { photos: paths }),
+        );
+    }
     const savedReply = () =>
       reply(202, { accepted: true, requestId: savedId, copySent: false });
-    const email = buildRequestEmail({ values, service, receivedAt: now(), schedule });
+    const email = buildRequestEmail({ values, service, receivedAt: now(), schedule, photoCount: photos.list.length });
     // Stable for identical submissions within a 15-minute window; provider deduplicates retries.
     const idempotencyKey = createHash('sha256')
       .update(JSON.stringify(values) + Math.floor(now() / 900000))
@@ -291,6 +310,15 @@ export function createContactHandler({
           to: TEAM_TO,
           reply_to: values.email,
           ...email,
+          // The customer's photos, so the team can see the damage from the email.
+          ...(photos.list.length
+            ? {
+                attachments: photos.list.map((photo, i) => ({
+                  filename: `photo-${i + 1}.${photo.ext}`,
+                  content: photo.bytes.toString('base64'),
+                })),
+              }
+            : {}),
         }),
       });
       const result = await response.json().catch(() => null);
@@ -424,7 +452,7 @@ export async function startContactServer(env = process.env) {
       const chunks = [];
       for await (const chunk of req) {
         bytes += chunk.length;
-        if (bytes > 16384) {
+        if (bytes > MAX_BODY) {
           res.writeHead(413, { 'Content-Type': 'application/json' });
           res.end('{"accepted":false}');
           return;

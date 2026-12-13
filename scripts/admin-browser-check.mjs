@@ -180,7 +180,7 @@ try {
   assert.match(await boss.textContent('#sched-preview'), /Mon–Sat/);
 
   // Technicians: starts with Calvin and Kentrell; add one; assign two people to a request.
-  assert.deepEqual(await boss.locator('#tech-list input').evaluateAll((els) => els.map((e) => e.value)), ['Calvin Washington', 'Kentrell Foster']);
+  assert.deepEqual(await boss.locator('#tech-list input[aria-label$=" name"]').evaluateAll((els) => els.map((e) => e.value)), ['Calvin Washington', 'Kentrell Foster']);
   await boss.fill('#tech-new', 'Dana Smith');
   await boss.click('#tech-add');
   await boss.click('#tech-save');
@@ -275,6 +275,45 @@ try {
   await boss.waitForSelector('#quote-stats >> text=Declined');
   assert.match(await boss.textContent('#quote-value'), /quoted/);
 
+  // Technician account: link Kentrell's sign-in in Settings; he sees only his jobs and can finish them.
+  await boss.goto(`${base}/admin/settings`);
+  await boss.waitForSelector('#tech-list input[type=email]');
+  assert.equal(await boss.locator('#tech-list input[type=email]').first().isDisabled(), true, 'Calvin signs in as the owner');
+  await boss.locator('#tech-list input[aria-label="Sign-in email for Kentrell Foster"]').fill('kentrell@example.test');
+  await boss.click('#tech-save');
+  await boss.waitForSelector('#toasts >> text=Technicians saved');
+  await db.insert('admin_users', { email: 'kentrell@example.test', password_hash: hashAdminPassword('kentrell password 1'), role: 'technician', permissions: ['jobs.own'] });
+  const kentJob = await db.insertRequest({ requestType: 'appointment', fullName: 'Kay Kentrell', phone: '5045550192', email: 'kay@example.test', serviceId: 'windshield-repair', vehicle: '2016 Nissan Altima', location: 'Marrero', preferredDate: apptDay, preferredWindow: '1300-1700' });
+  db.files.set(`${kentJob}/1.webp`, { bytes: Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(64)]), type: 'image/webp' });
+  await db.updateRequest(kentJob, { status: 'booked', technician_ids: ['kentrell-foster'], photos: [`${kentJob}/1.webp`] });
+  const tech = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await tech.goto(`${base}/admin`);
+  await tech.fill('#login-email', 'kentrell@example.test');
+  await tech.fill('#login-password', 'kentrell password 1');
+  await tech.click('#v-login [type=submit]');
+  await tech.waitForSelector('#p-jobs:not([hidden])');
+  assert.equal(new URL(tech.url()).pathname, '/admin/jobs');
+  for (const hidden of ['#nav-overview', '#nav-board', '#nav-requests', '#nav-calendar', '#inbox-btn'])
+    assert.equal(await tech.isHidden(hidden), true, `${hidden} hidden for technicians`);
+  assert.equal(await tech.isHidden('#jobs-tech'), true, 'No technician picker');
+  while (!(await tech.locator('#jobs-list >> text=Kay Kentrell').count())) {
+    await tech.click('#jobs-next');
+    await tech.waitForTimeout(150);
+  }
+  assert.equal(await tech.locator('#jobs-list >> text=Jo Jobs').count(), 0, 'Not other technicians’ jobs');
+  await tech.click('#jobs-list >> text=Kay Kentrell');
+  await tech.waitForSelector('#drawer[open] img[alt^="Damage photo 1"]');
+  assert.equal(await tech.locator('#drawer button:has-text("Confirm & email")').count(), 0, 'No office actions');
+  assert.equal(await tech.locator('#drawer-status').count(), 0);
+  await tech.fill('#drawer textarea[aria-label^="Team notes"]', 'Done, customer happy');
+  await tech.click('#drawer button:has-text("Save notes")');
+  await tech.waitForSelector('#drawer >> text=Saved');
+  await tech.click('#drawer button:has-text("Mark job done")');
+  await tech.click('#confirm-ok');
+  await tech.waitForSelector('#toasts >> text=Review request emailed to kay@example.test');
+  assert.equal(db.rows.find((row) => row.id === kentJob).status, 'closed');
+  await tech.close();
+
   await boss.click('#tab-team');
   await boss.fill('#new-email', 'viewer@example.test');
   await boss.selectOption('#new-role', 'viewer');
@@ -318,7 +357,7 @@ try {
   await boss.click('#logout');
   await boss.click('#confirm-ok');
   await boss.waitForSelector('#v-login', { state: 'visible' });
-  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, board drag and drop, no Spam, top-bar calendar button, calendar, request side panel, appointment confirm/move/cancel, booking schedule settings, technicians, quotations, declined quotes, addresses without #, Jobs page, review request and sign-out.');
+  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, board drag and drop, no Spam, top-bar calendar button, calendar, request side panel, appointment confirm/move/cancel, booking schedule settings, technicians, quotations, declined quotes, addresses without #, Jobs page, review request, technician accounts and sign-out.');
 } finally {
   await browser.close();
   server.close();

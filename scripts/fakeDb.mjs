@@ -21,14 +21,24 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
         ? row[col] == null
         : rule === 'not.is.null'
           ? row[col] != null
-          : rule.startsWith('lt.')
+          : rule.startsWith('cs.{')
+            ? Array.isArray(row[col]) && rule.slice(4, -1).split(',').every((v) => row[col].includes(v))
+            : rule.startsWith('lt.')
             ? row[col] != null && String(row[col]) < rule.slice(3)
             : rule.startsWith('neq.')
           ? String(row[col]) !== rule.slice(4)
           : String(row[col]) === rule.slice(3),
     );
+  const files = new Map();
   const db = {
     tables,
+    files,
+    async uploadPhoto(path, bytes, type) {
+      files.set(path, { bytes: Buffer.from(bytes), type });
+    },
+    async downloadPhoto(path) {
+      return files.get(path) || null;
+    },
     hits,
     get rows() {
       return table('requests');

@@ -93,6 +93,14 @@ alter table requests add column if not exists quote_accepted_at timestamptz;
 alter table requests add column if not exists quote_declined_at timestamptz;
 alter table requests add column if not exists quote_followup_at timestamptz;
 alter table requests add column if not exists review_sent_at timestamptz;
+-- Damage photos sent with the request: paths in the private request-photos bucket.
+alter table requests add column if not exists photos text[] not null default '{}';
+
+-- Private storage for request photos. Only the server (service role) reads or
+-- writes it; admin shows photos through its own signed-in route.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('request-photos', 'request-photos', false, 409600, array['image/webp', 'image/jpeg'])
+on conflict (id) do nothing;
 alter table requests add column if not exists reminder_sent_for text;
 create unique index if not exists requests_window_held_idx
   on requests (preferred_date, preferred_window)
@@ -112,7 +120,7 @@ create table if not exists admin_users (
   email          text not null unique check (email = lower(email)),
   password_hash  text not null,
   role           text not null default 'viewer'
-                 check (role in ('superadmin', 'manager', 'editor', 'viewer', 'custom')),
+                 check (role in ('superadmin', 'manager', 'editor', 'viewer', 'technician', 'custom')),
   permissions    text[] not null default '{}',
   active         boolean not null default true,
   created_at     timestamptz not null default now(),
@@ -122,7 +130,7 @@ create table if not exists admin_users (
 create table if not exists admin_invites (
   id           uuid primary key default gen_random_uuid(),
   email        text not null check (email = lower(email)),
-  role         text not null check (role in ('manager', 'editor', 'viewer', 'custom')),
+  role         text not null check (role in ('manager', 'editor', 'viewer', 'technician', 'custom')),
   permissions  text[] not null default '{}',
   token_hash   text not null unique,
   invited_by   uuid references admin_users (id) on delete set null,
@@ -132,6 +140,13 @@ create table if not exists admin_invites (
   revoked      boolean not null default false
 );
 create index if not exists admin_invites_email_idx on admin_invites (email);
+-- The Technician role (sees and finishes only their own jobs), for databases set up earlier.
+alter table admin_users drop constraint if exists admin_users_role_check;
+alter table admin_users add constraint admin_users_role_check
+  check (role in ('superadmin', 'manager', 'editor', 'viewer', 'technician', 'custom'));
+alter table admin_invites drop constraint if exists admin_invites_role_check;
+alter table admin_invites add constraint admin_invites_role_check
+  check (role in ('manager', 'editor', 'viewer', 'technician', 'custom'));
 
 -- One-time email codes. Only a salted hash of the code is stored.
 create table if not exists admin_otps (

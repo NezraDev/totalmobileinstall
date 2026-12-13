@@ -32,8 +32,10 @@ import {
   loadTechnicians,
   mergeTechnicians,
   saveTechnicians,
+  technicianFor,
   technicianNames,
 } from './technicians.mjs';
+import { PHOTO_BUCKET } from './photos.mjs';
 
 export const PERMISSIONS = [
   'requests.view',
@@ -41,10 +43,13 @@ export const PERMISSIONS = [
   'requests.delete',
   'team.manage',
   'schedule.manage',
+  'jobs.own',
 ];
 export const ROLE_PRESETS = {
   viewer: ['requests.view'],
   editor: ['requests.view', 'requests.edit'],
+  // Sees and finishes only the jobs they're assigned to (My jobs).
+  technician: ['jobs.own'],
   manager: [...PERMISSIONS],
 };
 const ROLES = [...Object.keys(ROLE_PRESETS), 'custom'];
@@ -335,6 +340,7 @@ export function createAdminHandler({
     technician_ids: Array.isArray(row.technician_ids) ? row.technician_ids : [],
     technician_names: technicianNames(row.technician_ids, team),
     quote_link: quoteLink(row),
+    photo_count: Array.isArray(row.photos) ? row.photos.length : 0,
   });
 
   /**
@@ -469,6 +475,18 @@ export function createAdminHandler({
     const need = (permission) => {
       if (!can.includes(permission)) throw new HttpError(403, 'You do not have permission for this.');
     };
+    // Technician accounts see only jobs they're assigned to (jobs.own without requests.view).
+    const ownOnly = !can.includes('requests.view') && can.includes('jobs.own');
+    const myTech = async () => technicianFor(actor, await loadTechnicians(db));
+    const isMine = async (row) => {
+      const me = await myTech();
+      return Boolean(me && (row.technician_ids || []).includes(me.id));
+    };
+    // What a technician sees of a job: no quote, prices or marketing answers.
+    const forTech = (shaped) => {
+      const { quote, quote_link, heard_from, heard_from_detail, ...rest } = shaped;
+      return rest;
+    };
 
     if (path === '/api/admin/me' && method === 'GET')
       return json(200, {
@@ -476,6 +494,7 @@ export function createAdminHandler({
         role: actor.role,
         permissions: can,
         allPermissions: PERMISSIONS,
+        technicianId: technicianFor(actor, await loadTechnicians(db))?.id || null,
         roles: ROLE_PRESETS,
         createdAt: actor.created_at || null,
         lastLoginAt: actor.last_login_at || null,
@@ -539,6 +558,44 @@ export function createAdminHandler({
         token_hash: `neq.${sha(readCookie(request))}`,
       });
       return json(200, { ok: true, signedOut: removed.length });
+    }
+
+    // A request's photo, served to signed-in staff only (the storage bucket is private).
+    const photoMatch = path.match(/^\/api\/admin\/requests\/([^/]+)\/photos\/([1-9])$/);
+    if (photoMatch && method === 'GET') {
+      if (!UUID.test(photoMatch[1])) throw new HttpError(400, 'Bad id.');
+      if (!ownOnly) need('requests.view');
+      const [row] = await db.select('requests', { id: `eq.${photoMatch[1]}` }, { limit: 1 });
+      const stored = row && (row.photos || [])[Number(photoMatch[2]) - 1];
+      if (!stored || (ownOnly && !(await isMine(row)))) return json(404, { error: 'Not found.' });
+      const file = await db.downloadPhoto(stored, PHOTO_BUCKET);
+      if (!file) return json(404, { error: 'Not found.' });
+      return new Response(file.bytes, {
+        status: 200,
+        headers: { ...securityHeaders, 'Content-Type': file.type, 'Cache-Control': 'private, max-age=3600' },
+      });
+    }
+
+    // One day of jobs for a technician: booked windows that day, plus urgent jobs
+    // with no time yet. Technician accounts always get their own jobs.
+    if (path === '/api/admin/jobs' && method === 'GET') {
+      if (!ownOnly) need('requests.view');
+      const date = url.searchParams.get('date') || '';
+      if (!isRealDate(date)) throw new HttpError(400, 'Give a date as YYYY-MM-DD.');
+      const [schedule, team] = await Promise.all([loadSchedule(db), loadTechnicians(db)]);
+      const me = technicianFor(actor, team);
+      const tech = ownOnly ? me?.id || '__none__' : url.searchParams.get('tech') || '';
+      const assigned = (row) => {
+        const ids = row.technician_ids || [];
+        return !tech || (tech === 'none' ? !ids.length : ids.includes(tech));
+      };
+      const booked = (await db.listAppointments({ from: date, to: date })).filter(assigned);
+      booked.sort((a, b) => (a.preferred_window < b.preferred_window ? -1 : 1));
+      const asap = (
+        await db.select('requests', { request_type: 'eq.urgent', preferred_date: 'is.null' }, { order: 'created_at.asc', limit: 200 })
+      ).filter((row) => HOLDING_STATUSES.includes(row.status) && assigned(row));
+      const shape = (row) => (ownOnly ? forTech(shapeRequest(row, schedule, team)) : shapeRequest(row, schedule, team));
+      return json(200, { date, tech: tech === '__none__' ? null : tech, me: me?.id || null, rows: booked.map(shape), asap: asap.map(shape) });
     }
 
     // Appointments holding a time window, for the calendar page (at most ~6 weeks).
@@ -617,8 +674,14 @@ export function createAdminHandler({
       if (!UUID.test(requestMatch[1])) throw new HttpError(400, 'Bad id.');
       const filter = { id: `eq.${requestMatch[1]}` };
       if (method === 'PATCH') {
-        need('requests.edit');
+        if (!ownOnly) need('requests.edit');
         const body = await readBody(request);
+        if (ownOnly) {
+          const [mine] = await db.select('requests', filter, { limit: 1 });
+          if (!mine || !(await isMine(mine))) return json(404, { error: 'Not found.' });
+          if (body.technicians !== undefined || (body.status !== undefined && !(body.status === 'closed' && mine.status === 'booked')))
+            throw new HttpError(403, 'You can add notes and mark your booked jobs done.');
+        }
         const patch = {};
         if (body.status !== undefined) {
           if (!REQUEST_STATUSES.includes(body.status)) throw new HttpError(400, 'Unknown status.');
@@ -672,14 +735,18 @@ export function createAdminHandler({
             }
           }
         }
-        return row ? json(200, { row: shapeRequest(row, schedule, team), emailed, reviewed }) : json(404, { error: 'Not found.' });
+        if (!row) return json(404, { error: 'Not found.' });
+        const shaped = shapeRequest(row, schedule, team);
+        return json(200, { row: ownOnly ? forTech(shaped) : shaped, emailed, reviewed });
       }
       if (method === 'GET') {
-        need('requests.view');
+        if (!ownOnly) need('requests.view');
         const [found] = await db.select('requests', filter, { limit: 1 });
-        if (!found) return json(404, { error: 'This request was not found. It may have been deleted.' });
+        if (!found || (ownOnly && !(await isMine(found))))
+          return json(404, { error: 'This request was not found. It may have been deleted.' });
         const [schedule, team] = await Promise.all([loadSchedule(db), loadTechnicians(db)]);
-        return json(200, { row: shapeRequest(found, schedule, team) });
+        const shaped = shapeRequest(found, schedule, team);
+        return json(200, { row: ownOnly ? forTech(shaped) : shaped });
       }
       if (method === 'DELETE') {
         need('requests.delete');

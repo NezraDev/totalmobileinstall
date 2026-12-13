@@ -27,6 +27,7 @@ export const formCopy = {
     preferredWindow: 'Preferred day and time',
     message: 'Anything else we should know? (optional)',
     heardFrom: 'How did you hear about us?',
+    photos: 'Photos of the damage',
     heardFromOther: 'Please specify',
     heardFromReferral: 'Who referred you?',
     website: 'Website',
@@ -63,6 +64,12 @@ export const formCopy = {
   urgentNote:
     'Urgent requests skip the calendar. We’ll call you as soon as possible to arrange the visit.',
   heardFromPlaceholder: 'Choose one',
+  photoHint:
+    'Up to 4 photos help us quote accurately. We shrink them on your device first, so they send quickly and use little data.',
+  photoAdd: 'Add photos',
+  photoMore: 'Add another',
+  photoBusy: 'Preparing…',
+  photoTooMany: 'You can add up to 4 photos. We kept the first ones.',
   heardFromOtherPlaceholder: 'For example: a flyer, a friend, Instagram',
   heardFromReferralPlaceholder: 'Their name, so we can thank them',
   slotTaken: 'Someone just requested that time. Choose another window.',

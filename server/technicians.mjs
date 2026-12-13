@@ -1,10 +1,24 @@
 // Technicians the team can assign to a request, edited in admin Settings and
 // saved in site_settings (key "technicians"). Removing someone keeps them as
 // inactive, so their name still shows on jobs they were assigned to.
+//
+// A technician can be linked to an admin sign-in, so the Jobs page shows them
+// their own jobs: owner: true means the superadmin account (Calvin), otherwise
+// email is the address they sign in with (a Technician-role account).
 export const DEFAULT_TECHNICIANS = Object.freeze([
-  { id: 'calvin-washington', name: 'Calvin Washington', active: true },
+  { id: 'calvin-washington', name: 'Calvin Washington', active: true, owner: true },
   { id: 'kentrell-foster', name: 'Kentrell Foster', active: true },
 ]);
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** The technician an admin account is linked to, or null. */
+export function technicianFor(actor, list) {
+  if (!actor) return null;
+  const email = String(actor.email || '').toLowerCase();
+  return (
+    list.find((t) => t.active && ((t.owner && actor.role === 'superadmin') || (t.email && t.email === email))) || null
+  );
+}
 export const TECHNICIAN_LIMITS = Object.freeze({ active: 30, name: 60, perRequest: 10 });
 
 const KEY = 'technicians';
@@ -67,9 +81,14 @@ export function mergeTechnicians(previous, incoming) {
       for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
       taken.add(id);
     }
-    active.push({ id, name, active: true });
+    const email = String(entry?.email ?? '').trim().toLowerCase();
+    if (email && !EMAIL.test(email)) errors.push(`${name}: enter a valid sign-in email, or leave it empty.`);
+    active.push({ id, name, active: true, ...(entry?.owner ? { owner: true } : {}), ...(email ? { email } : {}) });
   }
   if (!active.length && !errors.length) errors.push('Keep at least one technician.');
+  if (active.filter((t) => t.owner).length > 1) errors.push('Only one technician can be the owner.');
+  const emails = active.map((t) => t.email).filter(Boolean);
+  if (new Set(emails).size !== emails.length) errors.push('Each sign-in email can be linked to one technician only.');
   const activeIds = new Set(active.map((t) => t.id));
   const removed = previous.filter((t) => !activeIds.has(t.id)).map((t) => ({ ...t, active: false }));
   return { errors, list: [...active, ...removed] };

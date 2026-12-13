@@ -44,6 +44,8 @@ export async function submitContactRequest(payload, { signal } = {}) {
     );
   }
   const values = normalizedPayload(payload);
+  // Already-compressed damage photos (photoCompress.js), sent as data URLs.
+  const photos = Array.isArray(payload.photos) ? payload.photos.slice(0, 4) : [];
   const fieldErrors = validateContactRequest(values);
   if (Object.keys(fieldErrors).length) {
     throw new ContactRequestError(
@@ -73,7 +75,7 @@ export async function submitContactRequest(payload, { signal } = {}) {
       credentials: 'omit',
       cache: 'no-store',
       signal: controller.signal,
-      body: JSON.stringify({ schemaVersion: 1, ...values }),
+      body: JSON.stringify({ schemaVersion: 1, ...values, ...(photos.length ? { photos } : {}) }),
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.accepted !== true) {
@@ -81,7 +83,7 @@ export async function submitContactRequest(payload, { signal } = {}) {
       if ([400, 409, 422].includes(response.status)) {
         for (const [key, value] of Object.entries(result?.fieldErrors || {})) {
           if (
-            Object.hasOwn(limits, key) &&
+            (Object.hasOwn(limits, key) || key === 'photos') &&
             typeof value === 'string' &&
             value.length <= 200
           )

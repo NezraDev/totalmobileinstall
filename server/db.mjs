@@ -49,7 +49,30 @@ export function createDb(env = process.env, request = fetch) {
     };
   }
 
+  // Private file storage (Supabase Storage) for request photos.
+  const storageUrl = (bucket, path, read = false) =>
+    `${url}/storage/v1/object/${read ? 'authenticated/' : ''}${bucket}/${path.split('/').map(encodeURIComponent).join('/')}`;
+
   return {
+    async uploadPhoto(path, bytes, type, bucket = 'request-photos') {
+      const response = await request(storageUrl(bucket, path), {
+        method: 'POST',
+        signal: AbortSignal.timeout(15000),
+        headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': type, 'x-upsert': 'true', 'Cache-Control': '3600' },
+        body: bytes,
+      });
+      if (!response.ok) throw Object.assign(new Error(`Supabase storage status ${response.status}`), { status: response.status });
+    },
+    /** { bytes, type } or null when the file isn't there. */
+    async downloadPhoto(path, bucket = 'request-photos') {
+      const response = await request(storageUrl(bucket, path, true), {
+        signal: AbortSignal.timeout(15000),
+        headers: { apikey: key, Authorization: `Bearer ${key}` },
+      });
+      if (response.status === 404 || response.status === 400) return null;
+      if (!response.ok) throw Object.assign(new Error(`Supabase storage status ${response.status}`), { status: response.status });
+      return { bytes: Buffer.from(await response.arrayBuffer()), type: response.headers.get('content-type') || 'image/webp' };
+    },
     // Generic table helpers. Filters use PostgREST syntax, e.g. { email: 'eq.a@b.c' }.
     async select(table, filters = {}, { order, limit } = {}) {
       const query = { select: '*', ...filters };

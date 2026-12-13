@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUpRight, Phone, CheckCircle2, LoaderCircle } from 'lucide-react';
+import { ArrowUpRight, Camera, Phone, CheckCircle2, LoaderCircle, X } from 'lucide-react';
+import { compressPhoto, PHOTO_MAX_COUNT, sizeText } from '../../integrations/photoCompress';
 import { Link } from 'react-router-dom';
 import {
   findService,
@@ -34,6 +35,8 @@ const OTHER = 'other';
 // It is removed once the request is sent, and ignored after 12 hours.
 const DRAFT_KEY = 'tmi-request-draft';
 const DRAFT_MS = 12 * 60 * 60 * 1000;
+// Photos are kept separately, and only rewritten when they change.
+const PHOTO_DRAFT_KEY = 'tmi-request-photos';
 // Cities and neighborhoods from the 57-place service area, grouped by parish.
 const areaGroups = business.serviceAreas.map((parish) => ({
   name: parish.name,
@@ -63,6 +66,7 @@ const fieldSteps = {
   heardFrom: 3,
   heardFromDetail: 3,
   message: 4,
+  photos: 4,
 };
 const lastStep = c.stepLabels.length;
 
@@ -106,6 +110,9 @@ export default function BookingForm({
     [status, setStatus] = useState('idle');
   const [requestError, setRequestError] = useState('');
   const [copySent, setCopySent] = useState(false);
+  // Damage photos, already shrunk in the browser: { id, dataUrl, bytes }.
+  const [photos, setPhotos] = useState([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [step, setStep] = useState(1);
   const [models, setModels] = useState({ state: 'idle', list: [] });
   const [vinCheck, setVinCheck] = useState({ state: 'idle' });
@@ -145,6 +152,13 @@ export default function BookingForm({
         }
         if (stepped && Number.isInteger(draft.step))
           setStep(Math.min(Math.max(1, draft.step), lastStep));
+        const kept = JSON.parse(sessionStorage.getItem(PHOTO_DRAFT_KEY) || '[]');
+        if (Array.isArray(kept))
+          setPhotos(
+            kept
+              .filter((p) => typeof p?.dataUrl === 'string' && p.dataUrl.startsWith('data:image/'))
+              .slice(0, PHOTO_MAX_COUNT),
+          );
       }
     } catch {
       // Storage blocked or a bad draft: start empty.
@@ -168,6 +182,37 @@ export default function BookingForm({
       // Storage full or blocked: the form still works, it just isn't kept.
     }
   }, [draftReady, values, step, vinCheck, status]);
+  useEffect(() => {
+    if (!draftReady || status === 'submitted') return;
+    try {
+      if (photos.length) sessionStorage.setItem(PHOTO_DRAFT_KEY, JSON.stringify(photos));
+      else sessionStorage.removeItem(PHOTO_DRAFT_KEY);
+    } catch {
+      // Too big for this browser's storage: photos just won't survive a refresh.
+    }
+  }, [draftReady, photos, status]);
+
+  async function addPhotos(event) {
+    const files = [...(event.target.files || [])];
+    event.target.value = '';
+    const room = PHOTO_MAX_COUNT - photos.length;
+    if (!files.length || room <= 0) return;
+    setErrors((current) => ({ ...current, photos: files.length > room ? c.photoTooMany : undefined }));
+    setPhotoBusy(true);
+    for (const file of files.slice(0, room)) {
+      try {
+        const small = await compressPhoto(file);
+        setPhotos((list) =>
+          list.length >= PHOTO_MAX_COUNT
+            ? list
+            : [...list, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, dataUrl: small.dataUrl, bytes: small.bytes }],
+        );
+      } catch (error) {
+        setErrors((current) => ({ ...current, photos: error.message }));
+      }
+    }
+    setPhotoBusy(false);
+  }
 
   // Which appointment windows are already held.
   useEffect(() => {
@@ -425,11 +470,13 @@ export default function BookingForm({
     setRequestError('');
     setStatus('submitting');
     try {
-      const result = await submitContactRequest(payload);
+      const result = await submitContactRequest({ ...payload, photos: photos.map((p) => p.dataUrl) });
       setCopySent(result.copySent);
       setStatus('submitted');
       try {
         sessionStorage.removeItem(DRAFT_KEY);
+        sessionStorage.removeItem(PHOTO_DRAFT_KEY);
+        setPhotos([]);
       } catch {
         // Nothing to clear.
       }
@@ -964,6 +1011,49 @@ export default function BookingForm({
             {errors.message && (
               <small className="field-error" id={`${formId}-message-error`}>
                 {errors.message}
+              </small>
+            )}
+          </div>
+          <div className="form-field field-wide photo-field" hidden={hiddenStep('photos')}>
+            <p className="photo-label" id={`${formId}-photos-label`}>
+              {c.labels.photos}
+              <span className="label-optional"> (optional)</span>
+            </p>
+            <small id={`${formId}-photos-hint`}>{c.photoHint}</small>
+            <div className="photo-grid">
+              {photos.map((photo, i) => (
+                <figure className="photo-thumb" key={photo.id}>
+                  <img src={photo.dataUrl} alt={`Damage photo ${i + 1}`} />
+                  <figcaption>{sizeText(photo.bytes)}</figcaption>
+                  <button
+                    type="button"
+                    className="photo-remove"
+                    aria-label={`Remove photo ${i + 1}`}
+                    onClick={() => setPhotos((list) => list.filter((p) => p.id !== photo.id))}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </figure>
+              ))}
+              {photos.length < PHOTO_MAX_COUNT && (
+                <label className={`photo-add${photoBusy ? ' is-busy' : ''}`}>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="sr-only"
+                    disabled={photoBusy}
+                    onChange={addPhotos}
+                    aria-describedby={`${formId}-photos-label ${formId}-photos-hint${errors.photos ? ` ${formId}-photos-error` : ''}`}
+                  />
+                  {photoBusy ? <LoaderCircle className="spin" size={22} aria-hidden="true" /> : <Camera size={22} aria-hidden="true" />}
+                  <span>{photoBusy ? c.photoBusy : photos.length ? c.photoMore : c.photoAdd}</span>
+                </label>
+              )}
+            </div>
+            {errors.photos && (
+              <small className="field-error" id={`${formId}-photos-error`} role="alert">
+                {errors.photos}
               </small>
             )}
           </div>

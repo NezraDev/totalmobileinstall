@@ -2983,3 +2983,101 @@ img.editorial-photo {
 .quote-card.form-success .button {
   margin-top: 8px;
 }
+
+/* Damage photos on the request form (BookingForm). */
+.photo-label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #313d58;
+}
+.photo-field > small:first-of-type {
+  margin: 2px 0 12px;
+}
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+}
+.photo-thumb {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid #dbe1ec;
+  border-radius: 3px;
+  background: #f3f6fd;
+}
+.photo-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.photo-thumb figcaption {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgb(1 11 61 / 0.72);
+  color: white;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.photo-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.92);
+  color: var(--ink);
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgb(1 11 61 / 0.25);
+}
+.photo-remove:hover {
+  color: var(--red);
+}
+.photo-remove:focus-visible,
+.photo-add:has(input:focus-visible) {
+  outline: 0;
+  box-shadow: 0 0 0 3px #011bca40;
+}
+.form-field label.photo-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  aspect-ratio: 1;
+  margin: 0;
+  border: 1.5px dashed #9aa6c2;
+  border-radius: 3px;
+  background: white;
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.form-field label.photo-add span {
+  color: inherit;
+}
+.form-field label.photo-add:hover {
+  border-color: var(--royal);
+  background: #f1f4ff;
+}
+.form-field label.photo-add.is-busy {
+  cursor: progress;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .form-field label.photo-add {
+    transition: none;
+  }
+}

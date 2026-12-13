@@ -112,6 +112,35 @@ try {
   assert.match(await form.innerText(), /Who referred you\?/);
   await form.locator('input[name="heardFromDetail"]').fill('Jane Doe');
   await form.getByRole('button', { name: 'Next', exact: true }).click();
+  // Damage photos: a big 3000×2000 photo is shrunk on the device before sending.
+  const bigPhoto = await page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 3000;
+    c.height = 2000;
+    const x = c.getContext('2d');
+    const img = x.createImageData(3000, 2000);
+    for (let i = 0; i < img.data.length; i += 4) {
+      img.data[i] = (i * 7) % 255;
+      img.data[i + 1] = (i * 13) % 255;
+      img.data[i + 2] = (i * 3) % 255;
+      img.data[i + 3] = 255;
+    }
+    x.putImageData(img, 0, 0);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  });
+  const bigBuffer = Buffer.from(bigPhoto, 'base64');
+  assert.ok(bigBuffer.length > 1_000_000, 'The test photo starts large');
+  await form.locator('input[type=file]').setInputFiles({ name: 'crack.png', mimeType: 'image/png', buffer: bigBuffer });
+  await form.locator('.photo-thumb').waitFor();
+  assert.match(await form.locator('.photo-thumb figcaption').innerText(), /^\d+ KB$/);
+  await form.getByRole('button', { name: 'Remove photo 1' }).click();
+  assert.equal(await form.locator('.photo-thumb').count(), 0);
+  await form.locator('input[type=file]').setInputFiles({ name: 'crack.png', mimeType: 'image/png', buffer: bigBuffer });
+  await form.locator('.photo-thumb').waitFor();
   await form.getByRole('button', { name: /Send service request/ }).click();
   await page.waitForSelector('text=Your request was accepted.');
   assert.equal(sent.length, 1);
@@ -122,6 +151,11 @@ try {
   assert.equal(sent[0].preferredDate, day);
   assert.equal(sent[0].preferredWindow, '1000-1300');
   assert.equal(sent[0].heardFrom, 'referral');
+  assert.equal(sent[0].photos.length, 1);
+  assert.match(sent[0].photos[0], /^data:image\/(webp|jpeg);base64,/);
+  const sentBytes = Buffer.from(sent[0].photos[0].split(',')[1], 'base64').length;
+  assert.ok(sentBytes <= 160 * 1024, `Photo shrunk to ${Math.round(sentBytes / 1024)} KB`);
+  console.log(`  photo: ${Math.round(bigBuffer.length / 1024)} KB PNG → ${Math.round(sentBytes / 1024)} KB sent`);
   assert.equal(sent[0].heardFromDetail, 'Jane Doe');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('tmi-request-draft')), null, 'Draft cleared after sending');
   for (const key of ['vehicleYear', 'vehicleMake', 'vehicleModel', 'vehicleOther', 'area'])
@@ -246,4 +280,4 @@ try {
   await browser.close();
   await vite.close();
 }
-console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, heard-about-us question, no calendar for quotations, booking from a quote, draft kept on refresh and submitted payload.');
+console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, heard-about-us question, no calendar for quotations, booking from a quote, compressed photos, draft kept on refresh and submitted payload.');

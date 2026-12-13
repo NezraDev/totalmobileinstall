@@ -669,6 +669,8 @@ export function createAdminHandler({
       });
       const [schedule, team] = await Promise.all([loadSchedule(db), loadTechnicians(db)]);
       const link = quoteLink(row);
+      // Never email a quote without its booking link.
+      if (!link) throw new HttpError(500, 'The booking link could not be created, so the quote was saved but not emailed. Try again, or contact support.');
       let emailed = 'off';
       if (sendMail && row.email) {
         try {

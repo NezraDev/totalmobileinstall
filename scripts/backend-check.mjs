@@ -818,6 +818,7 @@ const contactRequest = (body = valid) =>
   assert.match(mails[0].text, /Windshield replacement: \$389\.00/);
   assert.match(mails[0].text, /Book your appointment here: https:\/\/site\.test\/book-appointment\?t=/);
   assert.match(mails[0].html, /Book your appointment/);
+  assert.match(mails[0].html, /Button not working\? Copy this link[\s\S]*book-appointment\?t=/, 'Plain link under the button');
   const link1 = first.link;
   const t1 = new URL(link1).searchParams.get('t');
   assert.ok(readQuoteToken({ secret: 'quote-secret', token: t1 }));
@@ -861,6 +862,12 @@ const contactRequest = (body = valid) =>
   assert.equal((await book(t2, day, '1300-1700')).status, 409, 'Only once');
   assert.equal((await get(t2)).status, 'booked');
   assert.equal((await sendQuote(id, { items: [{ label: 'A', amount: '1' }] })).status, 409, 'No new quote after booking');
+
+  // Locally the website runs on another port: QUOTE_BASE_URL points links at it.
+  const localAdmin = createAdminHandler({ env: { ...env, QUOTE_BASE_URL: 'http://localhost:5173' }, db, now: () => clock, sendMail: async () => {} });
+  const idLocal = await db.insertRequest({ requestType: 'quotation', fullName: 'Local Lou', phone: '5045550154', email: 'lou@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: 'x' });
+  const localRes = await (await localAdmin(new Request(`http://localhost:3001/api/admin/requests/${idLocal}/quote`, { method: 'POST', headers: { Origin: 'http://localhost:3001', 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ items: [{ label: 'A', amount: '10' }] }) }), '10.5.5.7')).json();
+  assert.match(localRes.link, /^http:\/\/localhost:5173\/book-appointment\?t=/);
 
   // Links expire after 30 days.
   const id2 = await db.insertRequest({ requestType: 'quotation', fullName: 'Late Lee', phone: '5045550153', email: 'late@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: 'x' });

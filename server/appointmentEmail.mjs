@@ -21,7 +21,7 @@ import {
 } from './requestEmail.mjs';
 
 /** The branded layout shared by the customer emails in this file. */
-export function emailShell({ title, heading, intro, body, note, buttons, footnote }) {
+export function emailShell({ title, heading, intro, body, note, buttons, afterButtons = '', footnote }) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -49,6 +49,7 @@ ${note ? `<tr><td style="padding:24px 32px 0;">
 <table role="presentation" cellpadding="0" cellspacing="0"><tr>
 ${buttons}
 </tr></table>
+${afterButtons}
 ${footnote ? `<p class="tmi-muted" style="margin:8px 0 0;font:400 13px/20px ${FONT};color:${MUTED};">${escapeHtml(footnote)}</p>` : ''}
 </td></tr>
 <tr><td style="padding:20px 32px;background:${NIGHT};font:400 13px/20px ${FONT};color:#c9d5ff;">
@@ -182,6 +183,8 @@ ${lines.map((l) => `<tr><td class="tmi-ink tmi-line" style="${cell}">${escapeHtm
     note: quote.note,
     buttons: [actionButton('Book your appointment', link, '#d30103'), actionButton(`Call ${business.phone}`, business.phoneHref, BLUE)].join(''),
     footnote: 'If you’re happy with the quote, use the button to pick a day and time. Our team then confirms it with you. The link works for 30 days.',
+    // The plain address too, for email apps that hide styled buttons.
+    afterButtons: `<p class="tmi-ink" style="margin:14px 0 0;font:400 14px/21px ${FONT};color:${INK};">Button not working? Copy this link into your browser:<br><a class="tmi-link" href="${escapeHtml(link)}" style="color:${BLUE};font-weight:600;word-break:break-all;">${escapeHtml(link)}</a></p>`,
   });
   return { subject: `Your quote from ${business.name}: ${total}`, text, html };
 }

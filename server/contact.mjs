@@ -377,8 +377,11 @@ export async function startContactServer(env = process.env) {
     },
   });
   // Local only: also serve the admin page, vehicle lookups and availability (separate Netlify Functions in production).
+  // The website runs on the Vite dev server locally (npm run dev:all, port 5173),
+  // so quote booking links must point there, not at this API server.
+  const siteUrl = String(env.LOCAL_SITE_URL || 'http://localhost:5173').replace(/\/+$/, '');
   const { createAdminHandler } = await import('./admin.mjs');
-  const admin = createAdminHandler({ env });
+  const admin = createAdminHandler({ env: { QUOTE_BASE_URL: siteUrl, ...env } });
   const { createVehicleHandler } = await import('./vehicles.mjs');
   const vehicles = createVehicleHandler({ env });
   const { createAvailabilityHandler } = await import('./availability.mjs');
@@ -386,7 +389,11 @@ export async function startContactServer(env = process.env) {
   const { createQuoteHandler } = await import('./quote.mjs');
   const quote = createQuoteHandler({ env });
   const handle = (request, ip) => {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const path = url.pathname;
+    // A booking link that points at this server: send it on to the website page.
+    if (path === '/book-appointment')
+      return new Response(null, { status: 302, headers: { Location: `${siteUrl}/book-appointment${url.search}` } });
     if (path.startsWith('/api/vehicles/')) return vehicles(request, ip);
     if (path === '/api/availability') return availability(request, ip);
     if (path === '/api/quote' || path === '/api/quote/book') return quote(request, ip);

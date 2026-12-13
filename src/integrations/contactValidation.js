@@ -7,6 +7,21 @@ export const requestTypes = {
   quotation: 'Request a Quotation',
 };
 
+// "How did you hear about us?" (optional). Referral and Other take a detail.
+export const heardFromOptions = {
+  website: 'Website or Google search',
+  facebook: 'Facebook page',
+  referral: 'Referral',
+  other: 'Other',
+};
+export const heardFromNeedsDetail = (value) => value === 'referral' || value === 'other';
+/** "Referral: Jane Doe", "Facebook page", or '' when not answered. */
+export function heardText(value, detail) {
+  const name = heardFromOptions[value];
+  if (!name) return '';
+  return heardFromNeedsDetail(value) && detail ? `${name}: ${detail}` : name;
+}
+
 export const limits = {
   requestType: 20,
   fullName: 100,
@@ -18,6 +33,8 @@ export const limits = {
   preferredDate: 10,
   preferredWindow: 12,
   message: 3000,
+  heardFrom: 20,
+  heardFromDetail: 120,
   website: 200,
 };
 
@@ -27,6 +44,12 @@ export function normalizedPayload(payload = {}) {
   );
   // A page loaded before the service rename can still submit an old ID.
   values.serviceId = currentServiceId(values.serviceId);
+  // Urgent requests are handled as soon as possible and quotations are booked
+  // after the customer agrees to the quote, so neither holds a calendar time.
+  if (values.requestType === 'urgent' || values.requestType === 'quotation') {
+    values.preferredDate = '';
+    values.preferredWindow = '';
+  }
   return values;
 }
 
@@ -68,6 +91,10 @@ export function validateContactRequest(payload, now = Date.now(), schedule = DEF
     !windowOpen(values.preferredDate, values.preferredWindow, now, schedule)
   )
     errors.preferredWindow = 'That time is no longer available. Choose another.';
+  if (values.heardFrom && !Object.hasOwn(heardFromOptions, values.heardFrom))
+    errors.heardFrom = 'Choose one of the listed options.';
+  else if (values.heardFrom === 'other' && !values.heardFromDetail)
+    errors.heardFromDetail = 'Tell us where you heard about us.';
   for (const [key, maximum] of Object.entries(limits)) {
     if (values[key].length > maximum)
       errors[key] = `Keep this field to ${maximum} characters or fewer.`;

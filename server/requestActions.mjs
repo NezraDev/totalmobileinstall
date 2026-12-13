@@ -18,6 +18,8 @@ const TOKEN_FIELDS = [
   'location',
   'preferredDate',
   'preferredWindow',
+  'heardFrom',
+  'heardFromDetail',
 ];
 
 export const requestActions = {

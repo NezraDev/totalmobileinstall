@@ -12,6 +12,7 @@ import { data as faq } from '../pages/FAQ/data';
 import { data as contact } from '../pages/Contact/data';
 import { data as about } from '../pages/About/data';
 import { data as booking } from '../pages/BookService/data';
+import { data as bookAppointment } from '../pages/BookAppointment/data';
 import { data as privacy } from '../pages/Privacy/data';
 import { data as terms } from '../pages/Terms/data';
 import { data as notFound } from '../pages/NotFound/data';
@@ -43,6 +44,8 @@ export const pageRoutes = [
   ['/contact', contact, 'Contact'],
   ['/about', about, 'About'],
   ['/book-service', booking, 'BookService'],
+  // Reached from quotation emails only; noindex and left out of the sitemap.
+  ['/book-appointment', bookAppointment, 'BookAppointment'],
   ['/privacy-policy', privacy, 'Privacy'],
   ['/terms-of-use', terms, 'Terms'],
 ].map(([path, data, component]) => ({

@@ -83,6 +83,8 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
           location: values.location,
           preferred_date: values.preferredDate || null,
           preferred_window: values.preferredWindow || null,
+          heard_from: values.heardFrom || null,
+          heard_from_detail: values.heardFromDetail || null,
         })
       ).id;
     },

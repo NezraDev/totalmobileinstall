@@ -23,8 +23,17 @@ import {
   windowTime,
 } from '../src/content/schedule.js';
 import { loadSchedule, saveSchedule } from './schedule.mjs';
-import { buildAppointmentEmail } from './appointmentEmail.mjs';
+import { buildAppointmentEmail, buildQuoteEmail } from './appointmentEmail.mjs';
+import { checkQuote, createQuoteToken, newQuoteVersion } from './quote.mjs';
 import { sendReminders, slotOf } from './reminders.mjs';
+import {
+  DEFAULT_TECHNICIANS,
+  TECHNICIAN_LIMITS,
+  loadTechnicians,
+  mergeTechnicians,
+  saveTechnicians,
+  technicianNames,
+} from './technicians.mjs';
 
 export const PERMISSIONS = [
   'requests.view',
@@ -308,23 +317,37 @@ export function createAdminHandler({
 
   // schedule: the owner's booking settings, for window names. A window the owner
   // has since removed still shows its times.
-  const shapeRequest = (row, schedule = DEFAULT_SCHEDULE) => ({
+  // The customer's booking link for a sent quote (signed; see server/quote.mjs).
+  // linkBase is the site address the admin is using, so links match the deploy.
+  let linkBase = '';
+  const quoteLink = (row) =>
+    row.quote?.v && env.ACTION_TOKEN_SECRET && linkBase
+      ? `${linkBase}/book-appointment?t=${createQuoteToken({ secret: env.ACTION_TOKEN_SECRET, id: row.id, version: row.quote.v, now: now() })}`
+      : null;
+  // team: the technicians list, for the names of the people assigned.
+  const shapeRequest = (row, schedule = DEFAULT_SCHEDULE, team = DEFAULT_TECHNICIANS) => ({
     ...row,
     service_name: findService(row.service_id)?.name || row.service_id,
     request_type_label: requestTypes[row.request_type] || row.request_type,
     window_label: windowText(row.preferred_window, schedule) || null,
     window_name: findWindow(row.preferred_window, schedule)?.label || (row.preferred_window ? 'Earlier window' : null),
     window_time: windowTime(row.preferred_window) || null,
+    technician_ids: Array.isArray(row.technician_ids) ? row.technician_ids : [],
+    technician_names: technicianNames(row.technician_ids, team),
+    quote_link: quoteLink(row),
   });
 
   /**
    * Emails the customer about their appointment. Never fails the action itself:
    * returns 'sent', 'failed', or 'off' when email isn't set up.
    */
-  async function notifyCustomer(kind, row, schedule) {
+  async function notifyCustomer(kind, row, schedule, team = DEFAULT_TECHNICIANS) {
     if (!sendMail || !row?.email) return 'off';
     try {
-      await sendMail({ to: row.email, ...buildAppointmentEmail({ kind, row, schedule }) });
+      await sendMail({
+        to: row.email,
+        ...buildAppointmentEmail({ kind, row, schedule, technicians: technicianNames(row.technician_ids, team) }),
+      });
       return 'sent';
     } catch (error) {
       console.error('[admin] Appointment email failed', { kind, errorType: error?.name || 'unknown' });
@@ -336,6 +359,7 @@ export function createAdminHandler({
 
   // ---- routes ----
   async function route(request, ip, url, path) {
+    linkBase = String(env.QUOTE_BASE_URL || url.origin).replace(/\/+$/, '');
     const method = request.method;
     if (method !== 'GET' && request.headers.get('origin') !== url.origin)
       throw new HttpError(403, 'Forbidden.');
@@ -466,12 +490,12 @@ export function createAdminHandler({
       );
       const urgent = await db.count('requests', { status: 'eq.new', request_type: 'eq.urgent' });
       const { rows } = await db.listRequests({ status: 'new', limit: 6, offset: 0 });
-      const schedule = await loadSchedule(db);
+      const [schedule, team] = await Promise.all([loadSchedule(db), loadTechnicians(db)]);
       return json(200, {
         counts,
         total: Object.values(counts).reduce((a, b) => a + b, 0),
         urgent,
-        latestNew: rows.map((row) => shapeRequest(row, schedule)),
+        latestNew: rows.map((row) => shapeRequest(row, schedule, team)),
       });
     }
 
@@ -504,14 +528,26 @@ export function createAdminHandler({
       const to = url.searchParams.get('to') || '';
       if (!isRealDate(from) || !isRealDate(to) || from > to || Date.parse(to) - Date.parse(from) > 45 * 86400000)
         throw new HttpError(400, 'Give from and to dates, at most 45 days apart.');
-      const [rows, schedule] = await Promise.all([db.listAppointments({ from, to }), loadSchedule(db)]);
+      const [rows, schedule, team] = await Promise.all([db.listAppointments({ from, to }), loadSchedule(db), loadTechnicians(db)]);
       // Window ids are "HHMM-HHMM", so sorting them as text puts them in time order.
       rows.sort((a, b) =>
         a.preferred_date === b.preferred_date
           ? (a.preferred_window < b.preferred_window ? -1 : 1)
           : a.preferred_date < b.preferred_date ? -1 : 1,
       );
-      return json(200, { rows: rows.map((row) => shapeRequest(row, schedule)), schedule });
+      return json(200, { rows: rows.map((row) => shapeRequest(row, schedule, team)), schedule });
+    }
+
+    // Technicians the team can assign. Everyone signed in can see them; changing needs schedule.manage.
+    if (path === '/api/admin/technicians' && method === 'GET')
+      return json(200, { technicians: await loadTechnicians(db) });
+    if (path === '/api/admin/technicians' && method === 'PUT') {
+      need('schedule.manage');
+      const body = await readBody(request);
+      const { errors, list } = mergeTechnicians(await loadTechnicians(db), body.technicians);
+      if (errors.length) return json(400, { error: errors[0], errors });
+      await saveTechnicians(db, list, actor.id);
+      return json(200, { technicians: list });
     }
 
     // The owner's booking schedule: time windows, working days, notice and closed dates.
@@ -548,11 +584,12 @@ export function createAdminHandler({
       if (status && !REQUEST_STATUSES.includes(status)) throw new HttpError(400, 'Unknown status.');
       const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1));
       const search = url.searchParams.get('q') || '';
-      const [{ rows, total }, schedule] = await Promise.all([
+      const [{ rows, total }, schedule, team] = await Promise.all([
         db.listRequests({ status, search, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }),
         loadSchedule(db),
+        loadTechnicians(db),
       ]);
-      return json(200, { rows: rows.map((row) => shapeRequest(row, schedule)), total, page, pageSize: PAGE_SIZE, statuses: REQUEST_STATUSES });
+      return json(200, { rows: rows.map((row) => shapeRequest(row, schedule, team)), total, page, pageSize: PAGE_SIZE, statuses: REQUEST_STATUSES });
     }
 
     const requestMatch = path.match(/^\/api\/admin\/requests\/([^/]+)$/);
@@ -572,32 +609,77 @@ export function createAdminHandler({
             throw new HttpError(400, 'Notes must be 2000 characters or fewer.');
           patch.notes = body.notes;
         }
-        if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to update.');
+        const team = await loadTechnicians(db);
         const [before] = await db.select('requests', filter, { limit: 1 });
         if (!before) return json(404, { error: 'Not found.' });
+        // Technicians: one or several. Someone removed from the team can stay on a job they already had.
+        if (body.technicians !== undefined) {
+          const ids = Array.isArray(body.technicians) ? [...new Set(body.technicians.map(String))] : null;
+          const allowed = (id) => team.some((t) => t.id === id && t.active) || (before.technician_ids || []).includes(id);
+          if (!ids || ids.length > TECHNICIAN_LIMITS.perRequest || !ids.every(allowed))
+            throw new HttpError(400, 'Choose technicians from the team list.');
+          patch.technician_ids = ids;
+        }
+        if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to update.');
         let row;
         try {
           [row] = await db.update('requests', filter, patch);
         } catch (error) {
           // Reopening a request whose time window another request now holds.
           if (error?.status === 409)
-            throw new HttpError(409, 'Another request now holds this time window. Keep it closed, or ask the customer for a new time.');
+            throw new HttpError(409, 'Another request now holds this time window. Keep it as Done, or ask the customer for a new time.');
           throw error;
         }
         const schedule = await loadSchedule(db);
         // Marking an appointment Booked confirms it: the customer gets one email per booked time.
         let emailed = null;
         if (row && row.status === 'booked' && before.status !== 'booked' && slotOf(row) && row.confirmed_slot !== slotOf(row)) {
-          emailed = await notifyCustomer('confirmed', row, schedule);
+          emailed = await notifyCustomer('confirmed', row, schedule, team);
           if (emailed === 'sent') [row] = await db.update('requests', filter, { confirmed_slot: slotOf(row) });
         }
-        return row ? json(200, { row: shapeRequest(row, schedule), emailed }) : json(404, { error: 'Not found.' });
+        return row ? json(200, { row: shapeRequest(row, schedule, team), emailed }) : json(404, { error: 'Not found.' });
       }
       if (method === 'DELETE') {
         need('requests.delete');
         const removed = await db.remove('requests', filter);
         return removed.length ? json(200, { ok: true }) : json(404, { error: 'Not found.' });
       }
+    }
+
+    // Send (or update and resend) a quotation with its booking link.
+    const quoteMatch = path.match(/^\/api\/admin\/requests\/([^/]+)\/quote$/);
+    if (quoteMatch && method === 'POST') {
+      need('requests.edit');
+      if (!UUID.test(quoteMatch[1])) throw new HttpError(400, 'Bad id.');
+      if (!env.ACTION_TOKEN_SECRET) throw new HttpError(503, 'Set ACTION_TOKEN_SECRET in Netlify before sending quotes.');
+      const filter = { id: `eq.${quoteMatch[1]}` };
+      const [before] = await db.select('requests', filter, { limit: 1 });
+      if (!before) return json(404, { error: 'Not found.' });
+      if (before.quote_accepted_at) throw new HttpError(409, 'The customer already booked from this quote.');
+      if (before.request_type !== 'quotation' || !HOLDING_STATUSES.includes(before.status))
+        throw new HttpError(400, 'Quotes can be sent for open quotation requests only.');
+      const body = await readBody(request);
+      const { errors, quote } = checkQuote(body);
+      if (errors.length) return json(400, { error: errors[0], errors });
+      const sentAt = new Date(now()).toISOString();
+      let [row] = await db.update('requests', filter, {
+        quote: { ...quote, v: newQuoteVersion(), sent_at: sentAt, sent_by: actor.email },
+        quote_sent_at: sentAt,
+        ...(before.status === 'new' ? { status: 'contacted' } : {}),
+      });
+      const [schedule, team] = await Promise.all([loadSchedule(db), loadTechnicians(db)]);
+      const link = quoteLink(row);
+      let emailed = 'off';
+      if (sendMail && row.email) {
+        try {
+          await sendMail({ to: row.email, ...buildQuoteEmail({ row, quote: row.quote, link }) });
+          emailed = 'sent';
+        } catch (error) {
+          console.error('[admin] Quote email failed', { errorType: error?.name || 'unknown' });
+          emailed = 'failed';
+        }
+      }
+      return json(200, { row: shapeRequest(row, schedule, team), emailed, link });
     }
 
     // Appointment actions from the request detail: move to a new time, or cancel.
@@ -609,8 +691,8 @@ export function createAdminHandler({
       const [before] = await db.select('requests', filter, { limit: 1 });
       if (!before) return json(404, { error: 'Not found.' });
       if (!HOLDING_STATUSES.includes(before.status))
-        throw new HttpError(400, 'This request is closed. Set it back to New first if the customer still wants a visit.');
-      const schedule = await loadSchedule(db);
+        throw new HttpError(400, 'This request is marked Done. Set it back to New first if the customer still wants a visit.');
+      const [schedule, team] = await Promise.all([loadSchedule(db), loadTechnicians(db)]);
       const body = await readBody(request);
 
       if (apptMatch[2] === 'reschedule') {
@@ -630,17 +712,17 @@ export function createAdminHandler({
         // A confirmed appointment that moves gets a "new time" email; unconfirmed ones are confirmed later.
         let emailed = null;
         if (row.status === 'booked' && body.notify !== false) {
-          emailed = await notifyCustomer('changed', row, schedule);
+          emailed = await notifyCustomer('changed', row, schedule, team);
           if (emailed === 'sent') [row] = await db.update('requests', filter, { confirmed_slot: slotOf(row) });
         }
-        return json(200, { row: shapeRequest(row, schedule), emailed });
+        return json(200, { row: shapeRequest(row, schedule, team), emailed });
       }
 
       // Cancel: close the request (frees the window) and tell the customer.
       if (!slotOf(before)) throw new HttpError(400, 'This request has no appointment time to cancel.');
       const [row] = await db.update('requests', filter, { status: 'closed' });
-      const emailed = body.notify === false ? null : await notifyCustomer('cancelled', before, schedule);
-      return json(200, { row: shapeRequest(row, schedule), emailed });
+      const emailed = body.notify === false ? null : await notifyCustomer('cancelled', before, schedule, team);
+      return json(200, { row: shapeRequest(row, schedule, team), emailed });
     }
 
     // Send tomorrow's reminders now (the daily job does this automatically on the live site).

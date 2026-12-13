@@ -1096,12 +1096,17 @@ main:focus {
 .appt-windows legend > span[aria-hidden] {
   color: var(--red);
 }
+.form-field label .label-optional,
 .appt-optional {
   font-weight: 500;
   color: var(--muted);
 }
 .appt-field > small:first-of-type {
   margin: 0 0 12px;
+}
+.appt-urgent.appt-quote {
+  border-left-color: var(--royal);
+  background: #f1f4ff;
 }
 .appt-urgent {
   margin: 6px 0 0;
@@ -2881,4 +2886,87 @@ img.editorial-photo {
     flex-shrink: 0;
     min-height: 44px;
   }
+}
+
+/* Booking from a quotation email (src/pages/BookAppointment). */
+.quote-page {
+  display: grid;
+  gap: 24px;
+  max-width: 880px;
+}
+.quote-card {
+  padding: 28px;
+  border: 1px solid #dbe1ec;
+  border-radius: 4px;
+  background: white;
+}
+.quote-card h2 {
+  margin: 0 0 4px;
+  font-size: clamp(1.25rem, 2.4vw, 1.6rem);
+  color: var(--ink);
+}
+.quote-meta {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.quote-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.quote-table td,
+.quote-table th {
+  padding: 12px 0;
+  border-bottom: 1px solid #e4e8f1;
+  text-align: left;
+  font-weight: 500;
+  color: var(--ink);
+}
+.quote-table td:last-child {
+  padding-left: 16px;
+  text-align: right;
+  white-space: nowrap;
+}
+.quote-table tfoot th,
+.quote-table tfoot td {
+  border-bottom: 0;
+  padding-top: 16px;
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+.quote-note {
+  margin: 16px 0 0;
+  padding: 12px 14px;
+  max-width: none;
+  border-left: 3px solid var(--royal);
+  background: #f1f4ff;
+  white-space: pre-line;
+  color: var(--ink);
+}
+.quote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}
+.quote-error {
+  margin: 12px 0 0;
+}
+.quote-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+.quote-stopped p {
+  margin: 8px 0 18px;
+}
+.quote-booked {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--blue);
+}
+.quote-card.form-success .button {
+  margin-top: 8px;
 }

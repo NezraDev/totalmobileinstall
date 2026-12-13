@@ -34,7 +34,7 @@ await db.insertRequest({
 });
 const mails = [];
 const handle = createAdminHandler({
-  env: { SUPERADMIN_EMAIL: 'boss@example.test', ADMIN_PASSWORD_HASH: hashAdminPassword('boss password 123') },
+  env: { SUPERADMIN_EMAIL: 'boss@example.test', ADMIN_PASSWORD_HASH: hashAdminPassword('boss password 123'), ACTION_TOKEN_SECRET: 'browser-test-secret' },
   db,
   sendMail: async (m) => mails.push(m),
 });
@@ -115,6 +115,37 @@ try {
   assert.equal(mails.length, sentBefore + 3);
   assert.equal(db.rows.find((row) => row.full_name === 'Casey Appointment').status, 'closed');
 
+  // Board: drag a card with the mouse, then use Move to.
+  const boardId = await db.insertRequest({ requestType: 'quotation', fullName: 'Drew Board', phone: '5045550177', email: 'drew@example.test', serviceId: 'windshield-repair', vehicle: '2018 Ford F-150', location: 'Kenner' });
+  // Spam is gone from the admin; the calendar icon in the top bar opens the Calendar.
+  assert.equal(await boss.locator('#nav-status-spam').count(), 0, 'No Spam in the sidebar');
+  await boss.click('#cal-btn');
+  await boss.waitForSelector('#p-calendar:not([hidden])');
+  assert.equal(await boss.textContent('#page-title'), 'Calendar');
+  await boss.click('#nav-board');
+  assert.deepEqual(await boss.locator('#board [data-col]').evaluateAll((cols) => cols.map((c) => c.dataset.col)), ['new', 'contacted', 'booked', 'closed']);
+  const drewCard = boss.locator(`#board [data-id="${boardId}"]`);
+  await drewCard.waitFor();
+  assert.equal(await boss.locator('#board [data-col="new"]').locator(`[data-id="${boardId}"]`).count(), 1);
+  const from = await drewCard.boundingBox();
+  const target = await boss.locator('#board [data-col="contacted"]').boundingBox();
+  await boss.mouse.move(from.x + 40, from.y + 20);
+  await boss.mouse.down();
+  await boss.mouse.move(from.x + 60, from.y + 30, { steps: 3 });
+  await boss.mouse.move(target.x + target.width / 2, target.y + 120, { steps: 12 });
+  await boss.mouse.up();
+  await boss.waitForSelector('#toasts >> text=Drew Board moved to Contacted');
+  assert.equal(db.rows.find((row) => row.id === boardId).status, 'contacted');
+  assert.equal(await boss.locator('#board [data-col="contacted"]').locator(`[data-id="${boardId}"]`).count(), 1);
+  await boss.locator(`#board [data-id="${boardId}"] select`).selectOption('closed');
+  await boss.waitForSelector('#toasts >> text=Drew Board moved to Done');
+  assert.equal(db.rows.find((row) => row.id === boardId).status, 'closed');
+  assert.equal(await boss.textContent('#board [data-col="closed"] h2'), 'Done', 'Closed shows as Done');
+  assert.equal(await boss.textContent('#nav-status-closed span:nth-child(2)'), 'Done');
+  await boss.fill('#board-q', 'f-150');
+  assert.equal(await boss.locator('#board article').count(), 1, 'Filter narrows the cards');
+  await boss.fill('#board-q', '');
+
   // Booking schedule in Settings: rename a window, add Saturday, close a date, save.
   await boss.click('#nav-calendar');
   await boss.click('#cal-schedule');
@@ -141,6 +172,42 @@ try {
   assert.deepEqual(savedSchedule.days, [1, 2, 3, 4, 5, 6]);
   assert.deepEqual(savedSchedule.closedDates, ['2027-01-01']);
   assert.match(await boss.textContent('#sched-preview'), /Mon–Sat/);
+
+  // Technicians: starts with Calvin and Kentrell; add one; assign two people to a request.
+  assert.deepEqual(await boss.locator('#tech-list input').evaluateAll((els) => els.map((e) => e.value)), ['Calvin Washington', 'Kentrell Foster']);
+  await boss.fill('#tech-new', 'Dana Smith');
+  await boss.click('#tech-add');
+  await boss.click('#tech-save');
+  await boss.waitForSelector('#toasts >> text=Technicians saved');
+  assert.deepEqual(db.tables.site_settings.find((row) => row.key === 'technicians').value.map((t) => t.name), ['Calvin Washington', 'Kentrell Foster', 'Dana Smith']);
+  const techJob = await db.insertRequest({ requestType: 'urgent', fullName: 'Tess Tech', phone: '5045550188', email: 'tess@example.test', serviceId: 'windshield-repair', vehicle: '2017 Jeep Wrangler', location: 'Gretna' });
+  await boss.click('#nav-requests');
+  await boss.click(`#list article[data-id="${techJob}"] > button`);
+  await boss.click(`#list article[data-id="${techJob}"] label:has-text("Calvin Washington")`);
+  await boss.waitForSelector('#toasts >> text=Assigned Calvin Washington to Tess Tech');
+  await boss.click(`#list article[data-id="${techJob}"] label:has-text("Kentrell Foster")`);
+  await boss.waitForSelector('#toasts >> text=Assigned Calvin Washington, Kentrell Foster to Tess Tech');
+  assert.deepEqual(db.rows.find((row) => row.id === techJob).technician_ids, ['calvin-washington', 'kentrell-foster']);
+  await boss.click('#nav-board');
+  await boss.waitForSelector(`#board [data-id="${techJob}"] [aria-label="Technicians: Calvin Washington, Kentrell Foster"]`);
+
+  // Quotation: build the breakdown in the request and send it with a booking link.
+  const quoteJob = await db.insertRequest({ requestType: 'quotation', fullName: 'Quinn Quote', phone: '5045550189', email: 'quinn@example.test', serviceId: 'windshield-replacement', vehicle: '2022 Toyota RAV4', location: 'Kenner' });
+  await boss.click('#nav-requests');
+  const quoteItem = boss.locator(`#list article[data-id="${quoteJob}"]`);
+  await quoteItem.locator('> button').click();
+  await quoteItem.locator('input[aria-label="Line 1 price in dollars"]').fill('389');
+  await quoteItem.locator('button:has-text("+ Add line")').click();
+  await quoteItem.locator('input[aria-label="Line 2 description"]').fill('ADAS calibration');
+  await quoteItem.locator('input[aria-label="Line 2 price in dollars"]').fill('150');
+  assert.match(await quoteItem.innerText(), /Total\s*\$539\.00/);
+  await quoteItem.locator('button:has-text("Send quotation")').click();
+  await boss.click('#confirm-ok');
+  await boss.waitForSelector('#toasts >> text=Quote emailed to quinn@example.test');
+  assert.match(mails.at(-1).text, /Windshield Replacement: \$389\.00/);
+  assert.match(mails.at(-1).text, /book-appointment\?t=/);
+  assert.equal(db.rows.find((row) => row.id === quoteJob).status, 'contacted');
+  await boss.locator(`#list article[data-id="${quoteJob}"] button:has-text("Update & resend")`).waitFor();
   await boss.click('#nav-overview');
 
   await boss.click('#tab-team');
@@ -186,7 +253,7 @@ try {
   await boss.click('#logout');
   await boss.click('#confirm-ok');
   await boss.waitForSelector('#v-login', { state: 'visible' });
-  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, calendar, appointment confirm/move/cancel, booking schedule settings and sign-out.');
+  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, board drag and drop, no Spam, top-bar calendar button, calendar, appointment confirm/move/cancel, booking schedule settings, technicians, quotations and sign-out.');
 } finally {
   await browser.close();
   server.close();

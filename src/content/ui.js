@@ -26,6 +26,9 @@ export const formCopy = {
     preferredDate: 'Preferred date (optional)',
     preferredWindow: 'Preferred day and time',
     message: 'Anything else we should know? (optional)',
+    heardFrom: 'How did you hear about us?',
+    heardFromOther: 'Please specify',
+    heardFromReferral: 'Who referred you?',
     website: 'Website',
   },
   selectService: 'Select a service',
@@ -55,8 +58,13 @@ export const formCopy = {
   locationHint: 'House number and street, or your ZIP code.',
   scheduleHint:
     'Pick a day, then a time window. We hold it for you and call to confirm. Times are New Orleans time.',
+  quotationNote:
+    'No need to pick a time yet. We’ll send your quotation breakdown first; if you’re happy with it, you can book your appointment from there.',
   urgentNote:
     'Urgent requests skip the calendar. We’ll call you as soon as possible to arrange the visit.',
+  heardFromPlaceholder: 'Choose one',
+  heardFromOtherPlaceholder: 'For example: a flyer, a friend, Instagram',
+  heardFromReferralPlaceholder: 'Their name, so we can thank them',
   slotTaken: 'Someone just requested that time. Choose another window.',
   slotChanged: 'Our available times have changed. Choose a time window again.',
   dateHint:

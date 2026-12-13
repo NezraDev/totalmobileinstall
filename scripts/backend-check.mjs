@@ -453,8 +453,15 @@ const contactRequest = (body = valid) =>
   assert.ok(validateContactRequest({ ...appt, preferredWindow: 'night' }).preferredWindow, 'Only listed windows');
   assert.ok(validateContactRequest({ ...appt, preferredDate: saturday }).preferredWindow, 'Weekdays only');
   assert.ok(validateContactRequest({ ...appt, preferredDate: addDays(centralNow().date, 90) }).preferredWindow, 'At most 60 days ahead');
-  assert.ok(validateContactRequest({ ...valid, preferredWindow: '0700-1000' }).preferredWindow, 'A window needs a day');
-  assert.deepEqual(validateContactRequest({ ...valid, preferredDate: day }), {}, 'A quotation may give a day only');
+  assert.ok(validateContactRequest({ ...appt, preferredDate: '' }).preferredWindow, 'A window needs a day');
+  // Quotations and urgent requests never hold a time: the customer books after agreeing to the quote.
+  const { normalizedPayload } = await import('../src/integrations/contactValidation.js');
+  for (const requestType of ['quotation', 'urgent']) {
+    const cleaned = normalizedPayload({ ...appt, requestType });
+    assert.equal(cleaned.preferredDate, '', `${requestType}: no date`);
+    assert.equal(cleaned.preferredWindow, '', `${requestType}: no window`);
+    assert.deepEqual(validateContactRequest({ ...appt, requestType }), {});
+  }
   // Same-day windows need two hours' notice (9 AM Central on a weekday: midday is too soon, afternoon is fine).
   const nineAm = Date.parse(`${day}T15:00:00Z`);
   assert.equal(windowOpen(day, '0700-1000', nineAm), false);
@@ -696,4 +703,175 @@ const contactRequest = (body = valid) =>
   assert.deepEqual(hooks, ['https://api.netlify.com/build_hooks/test']);
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails and reminders.');
+// 12. "How did you hear about us?" and technicians.
+{
+  const { heardText } = await import('../src/integrations/contactValidation.js');
+  const { mergeTechnicians, DEFAULT_TECHNICIANS } = await import('../server/technicians.mjs');
+  const { buildAppointmentEmail } = await import('../server/appointmentEmail.mjs');
+
+  // The form question: optional, Other needs a detail, unknown answers refused.
+  assert.deepEqual(validateContactRequest({ ...valid, heardFrom: 'facebook' }), {});
+  assert.deepEqual(validateContactRequest({ ...valid, heardFrom: 'referral' }), {}, 'Referral name is optional');
+  assert.ok(validateContactRequest({ ...valid, heardFrom: 'other' }).heardFromDetail);
+  assert.ok(validateContactRequest({ ...valid, heardFrom: 'tv' }).heardFrom);
+  assert.equal(heardText('referral', 'Jane Doe'), 'Referral: Jane Doe');
+  assert.equal(heardText('facebook', 'ignored'), 'Facebook page');
+
+  const db = fakeDb();
+  const sent = [];
+  const contact = createContactHandler({
+    env: { ALLOWED_ORIGINS: origin, RESEND_API_KEY: 'k', ACTION_TOKEN_SECRET: 'a' },
+    db,
+    send: async (_url, options) => {
+      sent.push(JSON.parse(options.body));
+      return Response.json({ id: 'resend-id' });
+    },
+    sendCopy: null,
+  });
+  assert.equal((await contact(contactRequest({ ...valid, email: 'heard@example.test', heardFrom: 'referral', heardFromDetail: 'Jane Doe' }))).status, 202);
+  assert.equal(db.rows[0].heard_from, 'referral');
+  assert.equal(db.rows[0].heard_from_detail, 'Jane Doe');
+  assert.match(sent[0].text, /Heard about us: Referral: Jane Doe/);
+  assert.equal((await contact(contactRequest({ ...valid, email: 'other@example.test', heardFrom: 'other' }))).status, 422);
+
+  // The team list: starts with Calvin and Kentrell; removing keeps them as inactive; re-adding restores them.
+  assert.deepEqual(DEFAULT_TECHNICIANS.map((t) => t.name), ['Calvin Washington', 'Kentrell Foster']);
+  const added = mergeTechnicians(DEFAULT_TECHNICIANS, [{ id: 'calvin-washington', name: 'Calvin Washington' }, { name: 'Dana Smith' }]);
+  assert.deepEqual(added.errors, []);
+  assert.deepEqual(added.list.map((t) => [t.id, t.active]), [['calvin-washington', true], ['dana-smith', true], ['kentrell-foster', false]]);
+  const back = mergeTechnicians(added.list, [{ name: 'kentrell foster' }]);
+  assert.equal(back.list.find((t) => t.id === 'kentrell-foster').active, true, 'Same person comes back with the same id');
+  assert.ok(mergeTechnicians(DEFAULT_TECHNICIANS, [{ name: 'A' }, { name: 'a' }]).errors[0].includes('twice'));
+  assert.ok(mergeTechnicians(DEFAULT_TECHNICIANS, []).errors.length, 'At least one technician');
+
+  // Admin: list, save, assign one or several, and the emails name them.
+  const mails = [];
+  const env = { SUPERADMIN_EMAIL: 'tech@example.test', ADMIN_PASSWORD: 'technicians 1234' };
+  const admin = createAdminHandler({ env, db, sendMail: async (m) => mails.push(m) });
+  const call = (path, init = {}) =>
+    admin(new Request(`https://tech.test${path}`, { ...init, headers: { Origin: 'https://tech.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), '10.6.6.6');
+  const login = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: env.SUPERADMIN_EMAIL, password: env.ADMIN_PASSWORD }) });
+  const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
+  const list = await (await call('/api/admin/technicians', { headers })).json();
+  assert.equal(list.technicians.length, 2);
+  const saved = await (await call('/api/admin/technicians', { method: 'PUT', headers, body: JSON.stringify({ technicians: [...list.technicians, { name: 'Dana Smith' }] }) })).json();
+  assert.deepEqual(saved.technicians.map((t) => t.name), ['Calvin Washington', 'Kentrell Foster', 'Dana Smith']);
+
+  let day = addDays(centralNow().date, 4);
+  while (!dateOpen(day)) day = addDays(day, 1);
+  const id = await db.insertRequest({ requestType: 'appointment', fullName: 'Lee Tech', phone: '5045550199', email: 'lee@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: '70119', preferredDate: day, preferredWindow: '1300-1700' });
+  const patch = (body) => call(`/api/admin/requests/${id}`, { method: 'PATCH', headers, body: JSON.stringify(body) });
+  assert.equal((await patch({ technicians: ['nobody'] })).status, 400);
+  const two = await (await patch({ technicians: ['calvin-washington', 'kentrell-foster'] })).json();
+  assert.deepEqual(two.row.technician_names, ['Calvin Washington', 'Kentrell Foster']);
+  const one = await (await patch({ technicians: ['calvin-washington'] })).json();
+  assert.deepEqual(one.row.technician_names, ['Calvin Washington']);
+  await patch({ status: 'booked' });
+  assert.match(mails.at(-1).text, /Your technician: Calvin Washington/);
+
+  // Calvin leaves the team: he stays on this job, but can't be put on new ones.
+  await call('/api/admin/technicians', { method: 'PUT', headers, body: JSON.stringify({ technicians: [{ id: 'kentrell-foster', name: 'Kentrell Foster' }] }) });
+  const keep = await (await patch({ notes: 'still Calvin' })).json();
+  assert.deepEqual(keep.row.technician_names, ['Calvin Washington']);
+  assert.equal((await patch({ technicians: ['calvin-washington', 'kentrell-foster'] })).status, 200, 'Existing assignment can stay');
+  const other = await db.insertRequest({ requestType: 'quotation', fullName: 'New Job', phone: '5045550198', email: 'new@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: '70119' });
+  assert.equal((await call(`/api/admin/requests/${other}`, { method: 'PATCH', headers, body: JSON.stringify({ technicians: ['calvin-washington'] }) })).status, 400);
+
+  const several = buildAppointmentEmail({ kind: 'reminder', row: { ...db.rows.find((r) => r.id === id) }, technicians: ['A One', 'B Two'] });
+  assert.match(several.text, /Your technicians: A One, B Two/);
+  assert.doesNotMatch(buildAppointmentEmail({ kind: 'cancelled', row: db.rows.find((r) => r.id === id), technicians: ['A One'] }).text, /technician/i);
+}
+
+// 13. Quotations: send from admin, customer opens the link and books a held time.
+{
+  const { createQuoteHandler, readQuoteToken, checkQuote } = await import('../server/quote.mjs');
+  const { config: quoteConfig } = await import('../netlify/functions/quote.mjs');
+  assert.deepEqual(quoteConfig.path, ['/api/quote', '/api/quote/book']);
+  assert.ok(checkQuote({ items: [] }).errors.length);
+  assert.ok(checkQuote({ items: [{ label: '', amount: '5' }] }).errors[0].includes('describe'));
+  assert.ok(checkQuote({ items: [{ label: 'A', amount: 'abc' }] }).errors[0].includes('price'));
+  assert.ok(checkQuote({ items: [{ label: 'A', amount: '10' }, { label: 'Discount', amount: '-20' }] }).errors[0].includes('below'));
+  assert.equal(checkQuote({ items: [{ label: 'Glass', amount: '$1,250.50' }, { label: 'Discount', amount: '-50' }] }).quote.total_cents, 120050);
+
+  const db = fakeDb();
+  const mails = [];
+  const team = [];
+  let clock = Date.now();
+  const env = { SUPERADMIN_EMAIL: 'quote@example.test', ADMIN_PASSWORD: 'quotations 12345', ACTION_TOKEN_SECRET: 'quote-secret', RESEND_API_KEY: 'k' };
+  const admin = createAdminHandler({ env, db, now: () => clock, sendMail: async (m) => mails.push(m) });
+  const call = (path, init = {}) =>
+    admin(new Request(`https://site.test${path}`, { ...init, headers: { Origin: 'https://site.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), '10.5.5.5');
+  const login = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: env.SUPERADMIN_EMAIL, password: env.ADMIN_PASSWORD }) });
+  const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
+  const sendQuote = (id, body) => call(`/api/admin/requests/${id}/quote`, { method: 'POST', headers, body: JSON.stringify(body) });
+
+  const id = await db.insertRequest({ requestType: 'quotation', fullName: 'Quinn Ortiz', phone: '5045550150', email: 'quinn@example.test', serviceId: 'windshield-replacement', vehicle: '2022 Toyota RAV4', location: 'Kenner' });
+  const appt = await db.insertRequest({ requestType: 'appointment', fullName: 'Not Quote', phone: '5045550151', email: 'nq@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: 'x' });
+  assert.equal((await sendQuote(appt, { items: [{ label: 'A', amount: '1' }] })).status, 400, 'Quotation requests only');
+  assert.equal((await sendQuote(id, { items: [] })).status, 400);
+
+  const first = await (await sendQuote(id, { items: [{ label: 'Windshield replacement', amount: '389' }, { label: 'ADAS calibration', amount: '150' }], note: 'Includes mobile visit.' })).json();
+  assert.equal(first.emailed, 'sent');
+  assert.equal(first.row.status, 'contacted', 'Sending a quote marks it Contacted');
+  assert.equal(first.row.quote.total_cents, 53900);
+  assert.match(mails[0].subject, /\$539\.00/);
+  assert.match(mails[0].text, /Windshield replacement: \$389\.00/);
+  assert.match(mails[0].text, /Book your appointment here: https:\/\/site\.test\/book-appointment\?t=/);
+  assert.match(mails[0].html, /Book your appointment/);
+  const link1 = first.link;
+  const t1 = new URL(link1).searchParams.get('t');
+  assert.ok(readQuoteToken({ secret: 'quote-secret', token: t1 }));
+  assert.equal(readQuoteToken({ secret: 'other', token: t1 }), null, 'Signed');
+
+  // The public page: the quote, nothing private.
+  const quote = createQuoteHandler({ env, db, now: () => clock, send: async (_u, o) => { team.push(JSON.parse(o.body)); return new Response('{}'); } });
+  const get = async (t) => (await quote(new Request(`https://site.test/api/quote?t=${encodeURIComponent(t)}`), '1.1.1.1')).json();
+  const book = (t, date, window) => quote(new Request('https://site.test/api/quote/book', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t, date, window }) }), '1.1.1.1');
+  const open1 = await get(t1);
+  assert.equal(open1.status, 'open');
+  assert.equal(open1.firstName, 'Quinn');
+  assert.equal(open1.total, '$539.00');
+  assert.doesNotMatch(JSON.stringify(open1), /quinn@example|5045550150|Kenner/, 'No email, phone or address');
+  assert.equal((await quote(new Request('https://site.test/api/quote?t=bad'), '1.1.1.1')).status, 404);
+
+  // An updated quote replaces the old link.
+  const second = await (await sendQuote(id, { items: [{ label: 'Windshield replacement', amount: '369' }] })).json();
+  const t2 = new URL(second.link).searchParams.get('t');
+  assert.equal((await get(t1)).status, 'replaced');
+  assert.equal((await book(t1, '2030-01-01', '0700-1000')).status, 409);
+
+  // Booking: only open windows; the time is held and the request becomes an appointment in New.
+  let day = addDays(centralNow(clock).date, 3);
+  while (!dateOpen(day, clock)) day = addDays(day, 1);
+  assert.equal((await book(t2, day, '0900-1100')).status, 422);
+  const other = await db.insertRequest({ requestType: 'appointment', fullName: 'Holder', phone: '5045550152', email: 'h@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: 'x', preferredDate: day, preferredWindow: '0700-1000' });
+  assert.ok(other);
+  assert.equal((await book(t2, day, '0700-1000')).status, 409, 'Taken window');
+  const done = await book(t2, day, '1000-1300');
+  assert.equal(done.status, 200);
+  const doneBody = await done.json();
+  assert.equal(doneBody.status, 'booked');
+  assert.match(doneBody.booked.text, /Midday \(10 AM–1 PM\)/);
+  const row = db.rows.find((x) => x.id === id);
+  assert.equal(row.request_type, 'appointment');
+  assert.equal(row.status, 'new');
+  assert.equal(row.preferred_window, '1000-1300');
+  assert.ok(row.quote_accepted_at);
+  assert.match(team[0].subject, /Quote accepted: Quinn Ortiz/);
+  assert.equal((await book(t2, day, '1300-1700')).status, 409, 'Only once');
+  assert.equal((await get(t2)).status, 'booked');
+  assert.equal((await sendQuote(id, { items: [{ label: 'A', amount: '1' }] })).status, 409, 'No new quote after booking');
+
+  // Links expire after 30 days.
+  const id2 = await db.insertRequest({ requestType: 'quotation', fullName: 'Late Lee', phone: '5045550153', email: 'late@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: 'x' });
+  const late = await (await sendQuote(id2, { items: [{ label: 'Chip repair', amount: '89' }] })).json();
+  // Without the secret, quotes can't be sent.
+  const noSecret = createAdminHandler({ env: { ...env, ACTION_TOKEN_SECRET: '' }, db, now: () => clock, sendMail: async () => {} });
+  const res = await noSecret(new Request(`https://site.test/api/admin/requests/${id2}/quote`, { method: 'POST', headers: { Origin: 'https://site.test', 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ items: [{ label: 'A', amount: '1' }] }) }), '10.5.5.6');
+  assert.equal(res.status, 503);
+  clock += 31 * 86400000;
+  assert.equal((await get(new URL(late.link).searchParams.get('t'))).status, 'expired');
+
+}
+
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians and quotations.');

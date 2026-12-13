@@ -13,7 +13,11 @@ import {
   validateContactRequest,
   submitContactRequest,
 } from '../../integrations/emailClient';
-import { requestTypes } from '../../integrations/contactValidation';
+import {
+  heardFromNeedsDetail,
+  heardFromOptions,
+  requestTypes,
+} from '../../integrations/contactValidation';
 import { decodeVin, fetchModels } from '../../integrations/vehicleClient';
 import { fetchAvailability } from '../../integrations/scheduleClient';
 import { DEFAULT_SCHEDULE, findWindow } from '../../content/schedule';
@@ -56,6 +60,8 @@ const fieldSteps = {
   fullName: 3,
   phone: 3,
   email: 3,
+  heardFrom: 3,
+  heardFromDetail: 3,
   message: 4,
 };
 const lastStep = c.stepLabels.length;
@@ -91,6 +97,8 @@ export default function BookingForm({
     location: initialLocation,
     preferredDate: '',
     preferredWindow: '',
+    heardFrom: '',
+    heardFromDetail: '',
     message: '',
     website: '',
   }));
@@ -108,6 +116,9 @@ export default function BookingForm({
   // Saving starts only after the kept draft has been put back, so it is never overwritten.
   const [draftReady, setDraftReady] = useState(false);
   const isUrgent = values.requestType === 'urgent';
+  // Quotations come first; the customer books a time after agreeing to the quote.
+  const isQuotation = values.requestType === 'quotation';
+  const noCalendar = isUrgent || isQuotation;
   const needsSlot = values.requestType === 'appointment';
 
   // Bring back an unsent request after a refresh. Links that name a service or
@@ -316,8 +327,11 @@ export default function BookingForm({
     const { vinNumber, plateNumber, ...payload } = values;
     payload.vehicle = vehicleComplete ? vehicleText : '';
     payload.location = values.location.trim() ? locationText : '';
-    // Urgent requests are handled as soon as possible, without a calendar time.
-    if (isUrgent) {
+    // The detail only goes with Referral or Other.
+    if (!heardFromNeedsDetail(values.heardFrom)) payload.heardFromDetail = '';
+    // Urgent requests are handled as soon as possible, and quotations are booked
+    // later, so neither sends a calendar time.
+    if (noCalendar) {
       payload.preferredDate = '';
       payload.preferredWindow = '';
     }
@@ -832,6 +846,62 @@ export default function BookingForm({
           {field('fullName', 'text', true)}
           {field('phone', 'tel', true)}
           {field('email', 'email', true)}
+          <div className="form-field" hidden={hiddenStep('heardFrom')}>
+            <label htmlFor={`${formId}-heardFrom`}>
+              {c.labels.heardFrom}
+              <span className="label-optional"> (optional)</span>
+            </label>
+            <select
+              id={`${formId}-heardFrom`}
+              name="heardFrom"
+              value={values.heardFrom}
+              onChange={update}
+              aria-invalid={Boolean(errors.heardFrom)}
+              aria-describedby={errors.heardFrom ? `${formId}-heardFrom-error` : undefined}
+            >
+              <option value="">{c.heardFromPlaceholder}</option>
+              {Object.entries(heardFromOptions).map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            {errors.heardFrom && (
+              <small className="field-error" id={`${formId}-heardFrom-error`}>
+                {errors.heardFrom}
+              </small>
+            )}
+          </div>
+          {heardFromNeedsDetail(values.heardFrom) && (
+            <div className="form-field" hidden={hiddenStep('heardFromDetail')}>
+              <label htmlFor={`${formId}-heardFromDetail`}>
+                {values.heardFrom === 'other' ? c.labels.heardFromOther : c.labels.heardFromReferral}
+                {values.heardFrom === 'other' ? (
+                  <span aria-hidden="true"> *</span>
+                ) : (
+                  <span className="label-optional"> (optional)</span>
+                )}
+              </label>
+              <input
+                id={`${formId}-heardFromDetail`}
+                name="heardFromDetail"
+                type="text"
+                required={values.heardFrom === 'other'}
+                autoComplete="off"
+                maxLength={120}
+                placeholder={values.heardFrom === 'other' ? c.heardFromOtherPlaceholder : c.heardFromReferralPlaceholder}
+                value={values.heardFromDetail}
+                onChange={update}
+                aria-invalid={Boolean(errors.heardFromDetail)}
+                aria-describedby={errors.heardFromDetail ? `${formId}-heardFromDetail-error` : undefined}
+              />
+              {errors.heardFromDetail && (
+                <small className="field-error" id={`${formId}-heardFromDetail-error`}>
+                  {errors.heardFromDetail}
+                </small>
+              )}
+            </div>
+          )}
           <div
             className="form-field field-wide appt-field"
             hidden={hiddenStep('preferredWindow')}
@@ -841,11 +911,13 @@ export default function BookingForm({
               {needsSlot ? (
                 <span aria-hidden="true"> *</span>
               ) : (
-                !isUrgent && <span className="appt-optional"> (optional)</span>
+                !noCalendar && <span className="appt-optional"> (optional)</span>
               )}
             </p>
             {isUrgent ? (
               <p className="appt-urgent">{c.urgentNote}</p>
+            ) : isQuotation ? (
+              <p className="appt-urgent appt-quote">{c.quotationNote}</p>
             ) : (
               <>
                 <small id={`${formId}-slot-hint`}>{c.scheduleHint}</small>
@@ -869,7 +941,7 @@ export default function BookingForm({
                 />
               </>
             )}
-            {!isUrgent && (errors.preferredWindow || errors.preferredDate) && (
+            {!noCalendar && (errors.preferredWindow || errors.preferredDate) && (
               <small className="field-error" id={`${formId}-slot-error`} role="alert">
                 {errors.preferredWindow || errors.preferredDate}
               </small>

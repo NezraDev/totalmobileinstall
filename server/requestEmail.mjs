@@ -1,5 +1,5 @@
 import { business } from '../src/content/business.js';
-import { requestTypes } from '../src/integrations/contactValidation.js';
+import { heardText, requestTypes } from '../src/integrations/contactValidation.js';
 import { windowText } from '../src/content/schedule.js';
 
 export const TEAM_REPLY_TO = 'quotes@totalmobileglass.com';
@@ -89,6 +89,7 @@ ${rows.map((row, index) => detailRow(row, index === rows.length - 1)).join('\n')
 
 export function buildRequestEmail({ values, service, receivedAt, schedule }) {
   const preferredDate = formatPreferred(values, schedule);
+  const heard = heardText(values.heardFrom, values.heardFromDetail);
   const message = values.message || 'None provided';
   const phoneHref = `tel:${values.phone.replace(/[^\d+]/g, '')}`;
   const emailHref = `mailto:${encodeURIComponent(values.email).replace(/%40/g, '@')}`;
@@ -114,6 +115,7 @@ export function buildRequestEmail({ values, service, receivedAt, schedule }) {
       href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(values.location)}`,
     },
     { label: 'Preferred date', value: preferredDate },
+    ...(heard ? [{ label: 'Heard about us', value: heard }] : []),
   ];
   const confirmation =
     'This is a request; the appointment requires confirmation.';
@@ -127,6 +129,7 @@ export function buildRequestEmail({ values, service, receivedAt, schedule }) {
     `Vehicle: ${values.vehicle}`,
     `Location: ${values.location}`,
     `Preferred date: ${preferredDate}`,
+    heard && `Heard about us: ${heard}`,
     `Message: ${message}`,
     confirmation,
   ]

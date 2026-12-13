@@ -21,6 +21,9 @@ import {
 import { createDb, createLimiter } from './db.mjs';
 import { loadSchedule } from './schedule.mjs';
 
+/** Where new requests and team notices go. */
+export const TEAM_TO = ['quotes@totalmobileglass.com', 'amartin@totalmobileglass.com'];
+
 export const RESEND_FROM =
   'Total Mobile Install <amartin@totalmobileinstall.com>';
 
@@ -125,7 +128,7 @@ export function createContactHandler({
         },
         body: JSON.stringify({
           from: RESEND_FROM,
-          to: ['quotes@totalmobileglass.com', 'amartin@totalmobileglass.com'],
+          to: TEAM_TO,
           reply_to: payload.values.email,
           ...email,
         }),
@@ -285,7 +288,7 @@ export function createContactHandler({
         },
         body: JSON.stringify({
           from: RESEND_FROM,
-          to: ['quotes@totalmobileglass.com', 'amartin@totalmobileglass.com'],
+          to: TEAM_TO,
           reply_to: values.email,
           ...email,
         }),
@@ -380,10 +383,13 @@ export async function startContactServer(env = process.env) {
   const vehicles = createVehicleHandler({ env });
   const { createAvailabilityHandler } = await import('./availability.mjs');
   const availability = createAvailabilityHandler({ env });
+  const { createQuoteHandler } = await import('./quote.mjs');
+  const quote = createQuoteHandler({ env });
   const handle = (request, ip) => {
     const path = new URL(request.url).pathname;
     if (path.startsWith('/api/vehicles/')) return vehicles(request, ip);
     if (path === '/api/availability') return availability(request, ip);
+    if (path === '/api/quote' || path === '/api/quote/book') return quote(request, ip);
     return path === '/admin' || path.startsWith('/api/admin/')
       ? admin(request, ip)
       : contact(request, ip);

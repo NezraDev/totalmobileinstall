@@ -80,6 +80,15 @@ alter table requests add constraint requests_preferred_window_format
 -- Customer emails about the appointment, remembered as 'date|window' so each
 -- booked time is confirmed and reminded once (moving it sends new ones).
 alter table requests add column if not exists confirmed_slot text;
+-- "How did you hear about us?" from the request form (optional).
+alter table requests add column if not exists heard_from text;
+alter table requests add column if not exists heard_from_detail text;
+-- Technicians assigned to the appointment (ids from the Technicians setting).
+alter table requests add column if not exists technician_ids text[] not null default '{}';
+-- Quotations sent from admin (line items, note, total) and when the customer booked from it.
+alter table requests add column if not exists quote jsonb;
+alter table requests add column if not exists quote_sent_at timestamptz;
+alter table requests add column if not exists quote_accepted_at timestamptz;
 alter table requests add column if not exists reminder_sent_for text;
 create unique index if not exists requests_window_held_idx
   on requests (preferred_date, preferred_window)

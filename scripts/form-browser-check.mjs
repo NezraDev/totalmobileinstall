@@ -103,6 +103,14 @@ try {
   await form.getByLabel('Full name').fill('Test Customer');
   await form.getByLabel('Phone').fill('5045550100');
   await form.getByLabel('Email address').fill('customer@example.test');
+  // "How did you hear about us?": Other needs a detail; Referral asks who.
+  await form.locator('select[name="heardFrom"]').selectOption('other');
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  await form.locator('text=Tell us where you heard about us.').waitFor();
+  assert.match(await form.innerText(), /Step 3 of 4/, 'Stays on the details step');
+  await form.locator('select[name="heardFrom"]').selectOption('referral');
+  assert.match(await form.innerText(), /Who referred you\?/);
+  await form.locator('input[name="heardFromDetail"]').fill('Jane Doe');
   await form.getByRole('button', { name: 'Next', exact: true }).click();
   await form.getByRole('button', { name: /Send service request/ }).click();
   await page.waitForSelector('text=Your request was accepted.');
@@ -113,6 +121,8 @@ try {
   assert.match(sent[0].message, /Camera features from VIN: Lane departure warning/);
   assert.equal(sent[0].preferredDate, day);
   assert.equal(sent[0].preferredWindow, '1000-1300');
+  assert.equal(sent[0].heardFrom, 'referral');
+  assert.equal(sent[0].heardFromDetail, 'Jane Doe');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('tmi-request-draft')), null, 'Draft cleared after sending');
   for (const key of ['vehicleYear', 'vehicleMake', 'vehicleModel', 'vehicleOther', 'area'])
     assert.equal(key in sent[0], false, `${key} stays in the browser`);
@@ -138,11 +148,22 @@ try {
   await page.waitForSelector('text=The model list is unavailable right now');
   await form.locator('input[name="vehicleOther"]').fill('Accord Sport');
   assert.equal(await form.locator('.appt').count(), 0, 'Urgent requests skip the calendar');
+  // Quotations skip it too: the customer books after agreeing to the quote.
+  await form.getByRole('button', { name: 'Back' }).click();
+  await form.locator('input[name="requestType"][value="quotation"]').check();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  assert.equal(await form.locator('.appt').count(), 0, 'Quotations skip the calendar');
+  assert.match(await form.innerText(), /send your quotation breakdown first/);
+  await form.getByRole('button', { name: 'Back' }).click();
+  await form.locator('input[name="requestType"][value="urgent"]').check();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
   assert.match(await form.innerText(), /We’ll call you as soon as possible/);
   await form.getByRole('button', { name: 'Next', exact: true }).click();
   await form.getByLabel('Full name').fill('Second Customer');
   await form.getByLabel('Phone').fill('5045550101');
   await form.getByLabel('Email address').fill('second@example.test');
+  await form.locator('select[name="heardFrom"]').selectOption('facebook');
+  assert.equal(await form.locator('input[name="heardFromDetail"]').count(), 0, 'Facebook needs no detail');
   await form.getByRole('button', { name: 'Next', exact: true }).click();
   await form.getByRole('button', { name: /Send service request/ }).click();
   await page.waitForSelector('text=Your request was accepted.');
@@ -150,6 +171,8 @@ try {
   assert.equal(sent[1].location, '70301', 'Other area sends only the address');
   assert.doesNotMatch(sent[1].message, /Camera features/);
   assert.equal(sent[1].preferredWindow, '');
+  assert.equal(sent[1].heardFrom, 'facebook');
+  assert.equal(sent[1].heardFromDetail, '');
 
   // "Other / not listed" make.
   await page.goto(`${base}/contact`, { waitUntil: 'networkidle' });
@@ -186,9 +209,41 @@ try {
     await owned.close();
   }
 
+  // Booking from a quotation email: the quote, the calendar, then a held time.
+  {
+    const qp = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const booked = [];
+    const quoteBody = { status: 'open', firstName: 'Quinn', service: 'Windshield Replacement', vehicle: '2022 Toyota RAV4', items: [{ label: 'Windshield replacement', amount: '$389.00' }, { label: 'ADAS calibration', amount: '$150.00' }], total: '$539.00', note: 'Includes mobile visit.' };
+    await qp.route('**/api/availability**', (route) => route.fulfill({ json: { taken, live: true } }));
+    await qp.route('**/api/quote/book', async (route) => {
+      const body = JSON.parse(route.request().postData());
+      booked.push(body);
+      if (body.window === '0700-1000') return route.fulfill({ status: 409, json: { status: 'taken', error: 'Someone just took that time. Choose another window.' } });
+      return route.fulfill({ json: { ...quoteBody, status: 'booked', booked: { date: body.date, window: body.window, text: 'Picked time' } } });
+    });
+    await qp.route('**/api/quote?t=*', (route) =>
+      route.fulfill({ json: new URL(route.request().url()).searchParams.get('t') === 'old' ? { ...quoteBody, status: 'replaced' } : quoteBody }),
+    );
+    await qp.goto(`${base}/book-appointment?t=good`, { waitUntil: 'networkidle' });
+    await qp.waitForSelector('text=Quinn, here’s your quote');
+    assert.match(await qp.locator('.quote-table').innerText(), /ADAS calibration\s+\$150\.00[\s\S]*Total\s+\$539\.00/);
+    assert.equal(await qp.locator('meta[name="robots"]').getAttribute('content'), 'noindex, follow');
+    await qp.getByRole('button', { name: 'Book this time' }).click();
+    await qp.waitForSelector('text=Choose a day and a time window first.');
+    while (!(await qp.locator(`[data-day="${day}"]`).count())) await qp.getByRole('button', { name: 'Next month' }).click();
+    await qp.locator(`[data-day="${day}"]`).click();
+    await qp.locator('input[type=radio][value="1300-1700"]').check();
+    await qp.getByRole('button', { name: /^Book / }).click();
+    await qp.waitForSelector('text=Your time is held');
+    assert.deepEqual(booked.at(-1), { t: 'good', date: day, window: '1300-1700' });
+    await qp.goto(`${base}/book-appointment?t=old`, { waitUntil: 'networkidle' });
+    await qp.waitForSelector('text=We sent you an updated quote.');
+    await qp.close();
+  }
+
   assert.equal(problems.length, 0, problems.join('\n'));
 } finally {
   await browser.close();
   await vite.close();
 }
-console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, draft kept on refresh and submitted payload.');
+console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, heard-about-us question, no calendar for quotations, booking from a quote, draft kept on refresh and submitted payload.');

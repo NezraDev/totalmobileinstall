@@ -103,6 +103,8 @@ export function createDb(env = process.env, request = fetch) {
           preferred_date: values.preferredDate || null,
           preferred_window: values.preferredWindow || null,
           message: values.message || null,
+          heard_from: values.heardFrom || null,
+          heard_from_detail: values.heardFromDetail || null,
         },
       });
       const id = data?.[0]?.id;

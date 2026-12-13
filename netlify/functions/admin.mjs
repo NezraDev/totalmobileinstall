@@ -1,6 +1,6 @@
 import { createAdminHandler } from '../../server/admin.mjs';
 
-export const config = { path: ['/admin', '/api/admin/*'] };
+export const config = { path: ['/admin', '/admin/*', '/api/admin/*'] };
 
 export function createNetlifyAdminHandler(options) {
   const handle = createAdminHandler(options);

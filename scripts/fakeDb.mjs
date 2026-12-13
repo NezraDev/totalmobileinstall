@@ -19,7 +19,11 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
     Object.entries(filters).every(([col, rule]) =>
       rule === 'is.null'
         ? row[col] == null
-        : rule.startsWith('neq.')
+        : rule === 'not.is.null'
+          ? row[col] != null
+          : rule.startsWith('lt.')
+            ? row[col] != null && String(row[col]) < rule.slice(3)
+            : rule.startsWith('neq.')
           ? String(row[col]) !== rule.slice(4)
           : String(row[col]) === rule.slice(3),
     );

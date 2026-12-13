@@ -143,6 +143,8 @@ const ICON = {
   alert: svg('<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>'),
   check: svg('<path d="m5 12 5 5 9-10"/>'),
   board: svg('<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>'),
+  jobs: svg('<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>'),
+  link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
   calendar: svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>'),
   bolt: svg('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'),
   eye: svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
@@ -232,6 +234,7 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 <button class="${C.navItem}" data-nav="board" id="nav-board">${ICON.board}<span>Board</span></button>
 <button class="${C.navItem}" data-nav="requests" data-status="" id="nav-requests">${ICON.inbox}<span>All requests</span><span class="${C.navCount}" data-count="total" hidden></span></button>
 <button class="${C.navItem}" data-nav="calendar" id="nav-calendar">${ICON.calendar}<span>Calendar</span></button>
+<button class="${C.navItem}" data-nav="jobs" id="nav-jobs">${ICON.jobs}<span>Jobs</span></button>
 <p class="${sectionLabel}">By status</p>
 <div id="nav-statuses"></div>
 <div id="nav-admin">
@@ -288,6 +291,10 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 <div class="${C.card} overflow-hidden"><div class="flex items-center justify-between gap-3 px-5 pt-5 pb-4"><div><h3 class="font-display text-base font-semibold">Needs attention</h3><p class="text-[13px] text-muted">Newest requests still marked New.</p></div><button class="${C.secondary} ${C.small}" data-goto="new">View all</button></div><div class="divide-y divide-line border-t border-line" id="attention"></div></div>
 <div class="${C.card} p-5"><h3 class="font-display text-base font-semibold">Pipeline</h3><p class="text-[13px] text-muted">Where every request stands.</p><div class="mt-5 flex h-3 overflow-hidden rounded-full bg-canvas" id="pipeline-bar"></div><ul class="mt-4 space-y-0.5" id="pipeline"></ul></div>
 </div>
+<div class="mt-6 grid gap-6 xl:grid-cols-2">
+<div class="${C.card} p-5"><h3 class="font-display text-base font-semibold">Quotes</h3><p class="text-[13px] text-muted">Quotes sent from this page, all time.</p><div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4" id="quote-stats"></div><p class="mt-4 text-sm text-muted" id="quote-value"></p></div>
+<div class="${C.card} p-5"><h3 class="font-display text-base font-semibold">How customers found you</h3><p class="text-[13px] text-muted">From the optional question on the request form.</p><ul class="mt-4 space-y-3" id="sources"></ul></div>
+</div>
 </div>
 </section>
 
@@ -299,6 +306,21 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 <p class="${C.alert} mt-0 mb-3" id="board-error" role="alert"></p>
 <div class="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:grid lg:snap-none lg:grid-cols-4 lg:overflow-visible lg:px-0" id="board" aria-busy="true"></div>
 <p class="sr-only" id="board-live" aria-live="assertive"></p>
+</section>
+
+<section id="p-jobs" hidden>
+<div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+<label class="w-full sm:w-64"><span class="${C.label}">Technician</span><span class="${C.selectWrap}"><select class="${C.select}" id="jobs-tech"></select><span class="${C.selectIcon}">${ICON.chev}</span></span></label>
+<div class="flex flex-wrap items-center gap-2">
+<button class="${C.secondary} ${C.small} px-2.5" id="jobs-prev" aria-label="Previous day"><span class="rotate-90">${ICON.chev}</span></button>
+<button class="${C.secondary} ${C.small}" id="jobs-today">Today</button>
+<button class="${C.secondary} ${C.small}" id="jobs-tomorrow">Tomorrow</button>
+<button class="${C.secondary} ${C.small} px-2.5" id="jobs-next" aria-label="Next day"><span class="-rotate-90">${ICON.chev}</span></button>
+</div>
+</div>
+<h2 class="mb-3 font-display text-lg font-semibold" id="jobs-title" aria-live="polite"></h2>
+<p class="${C.alert} mt-0 mb-3" id="jobs-error" role="alert"></p>
+<div class="grid gap-3" id="jobs-list"></div>
 </section>
 
 <section id="p-calendar" hidden>
@@ -448,7 +470,7 @@ ${label('Confirm new password', `<input class="${C.input}" id="pw-confirm" type=
 <div class="mt-4 divide-y divide-line">
 <label class="flex cursor-pointer items-center justify-between gap-4 py-4"><span><span class="block font-semibold">Compact rows</span><span class="block text-[13px] text-muted">Fit more requests on screen.</span></span><input type="checkbox" class="peer sr-only" id="set-compact"><span class="${toggle}" aria-hidden="true"></span></label>
 <label class="flex cursor-pointer items-center justify-between gap-4 py-4"><span><span class="block font-semibold">Auto-refresh</span><span class="block text-[13px] text-muted">Check for new requests every minute.</span></span><input type="checkbox" class="peer sr-only" id="set-refresh"><span class="${toggle}" aria-hidden="true"></span></label>
-<label class="flex items-center justify-between gap-4 py-4"><span><span class="block font-semibold">Start page</span><span class="block text-[13px] text-muted">What opens after you sign in.</span></span><span class="${C.selectWrap} w-44 shrink-0"><select class="${C.select}" id="set-home"><option value="overview">Overview</option><option value="board">Board</option><option value="requests">All requests</option></select><span class="${C.selectIcon}">${ICON.chev}</span></span></label>
+<label class="flex items-center justify-between gap-4 py-4"><span><span class="block font-semibold">Start page</span><span class="block text-[13px] text-muted">What opens after you sign in.</span></span><span class="${C.selectWrap} w-44 shrink-0"><select class="${C.select}" id="set-home"><option value="overview">Overview</option><option value="board">Board</option><option value="jobs">Jobs</option><option value="requests">All requests</option></select><span class="${C.selectIcon}">${ICON.chev}</span></span></label>
 </div>
 </div>
 <div class="${C.card} p-6">
@@ -508,8 +530,8 @@ var STATUSES=['new','contacted','booked','closed'];
 // Shown names. The stored status stays 'closed'; the team sees it as Done.
 var STATUS_LABEL={new:'New',contacted:'Contacted',booked:'Booked',closed:'Done',spam:'Spam'};
 function label(s){return STATUS_LABEL[s]||cap(s)}
-var TITLES={overview:'Overview',board:'Board',requests:'Requests',calendar:'Calendar',team:'Team',profile:'Profile',settings:'Settings'};
-var SUBS={overview:'Your team at a glance.',board:'Every request by status. Drag a card to move it.',calendar:'Requested and confirmed appointments. New Orleans time.',requests:'Newest first. Times are New Orleans time.',team:'Invite people, choose what they can do, and turn access off when they leave.',profile:'Your account details.',settings:'Preferences and security.'};
+var TITLES={overview:'Overview',board:'Board',jobs:'Jobs',requests:'Requests',calendar:'Calendar',team:'Team',profile:'Profile',settings:'Settings'};
+var SUBS={overview:'Your team at a glance.',jobs:'Each technician’s appointments for the day, with addresses and phone numbers.',board:'Every request by status. Drag a card to move it.',calendar:'Requested and confirmed appointments. New Orleans time.',requests:'Newest first. Times are New Orleans time.',team:'Invite people, choose what they can do, and turn access off when they leave.',profile:'Your account details.',settings:'Preferences and security.'};
 var me=null,stats=null,current='overview',state={page:1,status:'',q:'',pageSize:50,total:0},inviteToken='',open={},pending=null,refreshTimer=null;
 var prefs={compact:localStorage.getItem('tmi-admin-compact')==='1',refresh:localStorage.getItem('tmi-admin-refresh')!=='0',home:localStorage.getItem('tmi-admin-home')||'overview'};
 function el(tag,props,kids){var n=document.createElement(tag);for(var k in props||{}){var v=props[k];if(v===false||v==null)continue;if(k==='text')n.textContent=v;else if(k==='html')n.innerHTML=v;else n.setAttribute(k,v)}(kids||[]).forEach(function(c){if(c)n.appendChild(typeof c==='string'?document.createTextNode(c):c)});return n}
@@ -560,19 +582,40 @@ function enterApp(){
   $('tab-team').hidden=!can('team.manage');$('nav-admin').hidden=!can('team.manage');
   var viewing=can('requests.view');$('inbox-btn').hidden=!viewing;$('cal-btn').hidden=!viewing;$('search-wrap').hidden=!viewing;
   buildStatusNav();applyPrefs();if(viewing)loadTechs();
-  var m=location.hash.match(/^#(overview|board|requests|calendar|team|profile|settings)(?:[/]([a-z]+))?$/);
-  var page=m?m[1]:(viewing?prefs.home:'overview'),status=m&&STATUSES.indexOf(m[2])>=0?m[2]:'';
+  var at=readPath();
+  var page=at.page||(at.request?'requests':(viewing?prefs.home:'overview')),status=STATUSES.indexOf(at.status)>=0?at.status:'';
   if(page==='team'&&!can('team.manage'))page='overview';
-  if((page==='requests'||page==='calendar'||page==='board')&&!viewing)page='overview';
-  $('nav-board').hidden=!viewing;$('nav-calendar').hidden=!viewing;
-  go(page,status);
+  if(['requests','calendar','board','jobs'].indexOf(page)>=0&&!viewing)page='overview';
+  $('nav-board').hidden=!viewing;$('nav-calendar').hidden=!viewing;$('nav-jobs').hidden=!viewing;
+  go(page,status,{replace:true});
+  // A shared /admin/request/<id> link: the page underneath, then the request on top.
+  if(at.request&&viewing)openRequestById(at.request,false);
   loadStats();startRefresh();
 }
-function go(page,status){
-  current=page;closeMenus();closeNav();
+// Admin addresses: /admin/board, /admin/requests/new, /admin/request/<id> (no #).
+var PAGES=['overview','board','requests','jobs','calendar','team','profile','settings'];
+function pagePath(page,status){return '/admin/'+page+(page==='requests'&&status?'/'+status:'')}
+function readPath(){
+  var p=location.pathname.replace(/[/]+$/,'');
+  var m=p.match(/^[/]admin[/]request[/]([0-9a-fA-F-]{36})$/);if(m)return {request:m[1]};
+  m=p.match(/^[/]admin[/]([a-z]+)(?:[/]([a-z]+))?$/);if(m&&PAGES.indexOf(m[1])>=0)return {page:m[1],status:m[2]||''};
+  // Older links used #page/status.
+  m=location.hash.match(/^#([a-z]+)(?:[/]([a-z]+))?$/);if(m&&PAGES.indexOf(m[1])>=0)return {page:m[1],status:m[2]||''};
+  return {};
+}
+window.addEventListener('popstate',function(){
+  if(!me)return;var at=readPath();
+  if(at.request)return openRequestById(at.request,true);
+  if($('drawer').open)closeDrawer();
+  var page=at.page||'overview';
+  if(page!==current||(page==='requests'&&(at.status||'')!==state.status))go(page,at.status||'',{pop:true});
+});
+function go(page,status,opts){
+  opts=opts||{};current=page;closeMenus();closeNav();
   if(page==='requests'){state.status=status||'';state.page=1}
-  history.replaceState(null,'','#'+page+(page==='requests'&&state.status?'/'+state.status:''));
-  ['overview','board','requests','calendar','team','profile','settings'].forEach(function(p){$('p-'+p).hidden=p!==page});
+  var path=pagePath(page,state.status);
+  if(!opts.pop&&location.pathname+location.hash!==path)history[opts.replace?'replaceState':'pushState'](null,'',path);
+  PAGES.forEach(function(p){$('p-'+p).hidden=p!==page});
   $$('[data-nav]',$('sidebar')).forEach(function(b){var on=b.getAttribute('data-nav')===page&&(page!=='requests'||(b.getAttribute('data-status')||'')===state.status);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   $('page-title').textContent=page==='requests'?(state.status?label(state.status)+' requests':'All requests'):TITLES[page];
   $('page-sub').textContent=SUBS[page];
@@ -583,6 +626,7 @@ function go(page,status){
   if(page==='settings'){renderSettings();loadScheduleSettings();loadTechSettings()}
   if(page==='calendar')loadCalendar();
   if(page==='board')loadBoard();
+  if(page==='jobs')loadJobs();
   window.scrollTo(0,0);
 }
 $$('[data-nav]').forEach(function(b){b.onclick=function(){go(b.getAttribute('data-nav'),b.getAttribute('data-status')||'')}});
@@ -606,7 +650,7 @@ $('inbox-all').onclick=function(){go('requests','new')};
 $('v-login').onsubmit=function(e){e.preventDefault();var btn=this.querySelector('[type=submit]');$('login-error').className=C.alert;$('login-error').textContent='';
   if(!$('login-email').value||!$('login-password').value){$('login-error').textContent='Enter your email and password.';return}
   busy(btn,true);api('/api/admin/login','POST',{email:$('login-email').value,password:$('login-password').value,remember:$('login-remember').checked}).then(function(b){busy(btn,false);if(b.ok){$('login-password').value='';start()}else{$('login-error').textContent=b.error||'Could not sign in.';$('login-password').select()}})};
-$('logout').onclick=function(){closeMenus();confirmBox({title:'Sign out?',text:'You will need your email and password to sign back in.',ok:'Sign out',danger:true}).then(function(yes){if(!yes)return;api('/api/admin/logout','POST').then(function(){me=null;open={};stopRefresh();history.replaceState(null,'',location.pathname);view('login')})})};
+$('logout').onclick=function(){closeMenus();confirmBox({title:'Sign out?',text:'You will need your email and password to sign back in.',ok:'Sign out',danger:true}).then(function(yes){if(!yes)return;api('/api/admin/logout','POST').then(function(){me=null;open={};stopRefresh();history.replaceState(null,'','/admin');view('login')})})};
 
 // ---- forgot password ----
 $('to-forgot').onclick=function(){view('forgot');$('forgot-step1').hidden=false;$('forgot-step2').hidden=true;$('forgot-error').textContent='';$('forgot-email').value=$('login-email').value;$('forgot-email').focus()};
@@ -662,7 +706,61 @@ function renderOverview(){
   var shown=STATUSES.reduce(function(n,s){return n+(c[s]||0)},0);
   STATUSES.forEach(function(s){var v=c[s]||0,pct=shown?v/shown*100:0;if(v){var seg=el('span',{class:C.bar[s]+' h-full'});seg.style.width=pct+'%';bar.appendChild(seg)}
     var b=el('button',{class:'flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-canvas'},[el('span',{class:C.navDot+' '+C.bar[s]}),el('span',{class:'flex-1 font-medium',text:label(s)}),el('span',{class:'font-semibold',text:String(v)}),el('span',{class:'w-12 text-right text-[13px] text-muted',text:Math.round(pct)+'%'})]);b.onclick=function(){go('requests',s)};pl.appendChild(el('li',{},[b]))});
+  renderInsights();
 }
+
+// ---- overview: quotes and sources ----
+function renderInsights(){
+  if(!stats||!stats.quotes)return;
+  var q=stats.quotes,box=$('quote-stats');box.textContent='';
+  [['Sent',q.sent,'text-ink'],['Booked',q.booked,'text-[#0b6b34]'],['Waiting',q.waiting,'text-[#7a4b00]'],['Declined',q.declined,'text-muted']].forEach(function(x){
+    box.appendChild(el('div',{class:'rounded-xl bg-canvas px-3 py-3'},[el('span',{class:'block font-display text-2xl font-semibold tabular-nums '+x[2],text:String(x[1])}),el('span',{class:'text-xs font-semibold text-muted',text:x[0]})]))});
+  var rate=q.sent?Math.round(q.booked/q.sent*100):0;
+  $('quote-value').textContent=q.sent?usd(q.sentValue)+' quoted · '+usd(q.bookedValue)+' booked ('+rate+'% of quotes booked).':'No quotes sent yet. Send one from a quotation request.';
+  var src=stats.sources||{},names={website:'Website or Google',facebook:'Facebook page',referral:'Referral',other:'Other'},total=0,list=$('sources');list.textContent='';
+  Object.keys(names).forEach(function(k){total+=src[k]||0});
+  if(!total){list.appendChild(el('li',{class:'text-sm text-muted',text:'No answers yet. New requests will fill this in.'}));return}
+  Object.keys(names).sort(function(a,b){return (src[b]||0)-(src[a]||0)}).forEach(function(k){var v=src[k]||0,pct=Math.round(v/total*100);
+    var bar=el('span',{class:'block h-2 rounded-full bg-royal'});bar.style.width=Math.max(pct,v?2:0)+'%';
+    list.appendChild(el('li',{},[el('div',{class:'flex justify-between text-sm'},[el('span',{class:'font-medium',text:names[k]}),el('span',{class:'tabular-nums text-muted',text:v+' · '+pct+'%'})]),el('span',{class:'mt-1.5 block h-2 rounded-full bg-canvas'},[bar])]))});
+}
+
+// ---- jobs: one technician's day ----
+var jobs={day:'',tech:''};
+try{jobs.tech=localStorage.getItem('tmi-jobs-tech')||''}catch(e){}
+function loadJobs(){
+  if(!jobs.day)jobs.day=todayCentral();
+  var sel=$('jobs-tech'),keep=jobs.tech;sel.textContent='';
+  [['','All technicians'],['none','Not assigned yet']].concat((techCache||[]).filter(function(t){return t.active}).map(function(t){return [t.id,t.name]})).forEach(function(o){sel.appendChild(el('option',{value:o[0],text:o[1]}))});
+  sel.value=keep;if(sel.value!==keep){jobs.tech='';sel.value=''}
+  if(!techCache)loadTechs().then(function(){if(current==='jobs'&&techCache)loadJobs()});
+  var d=jobs.day,t=todayCentral();
+  $('jobs-title').textContent=(d===t?'Today, ':d===addDay(t,1)?'Tomorrow, ':'')+dayLabel(d);
+  $('jobs-error').textContent='';var list=$('jobs-list');list.setAttribute('aria-busy','true');
+  api('/api/admin/appointments?from='+d+'&to='+d).then(function(b){list.removeAttribute('aria-busy');
+    if(b.status===401)return start();
+    if(!b.rows){$('jobs-error').textContent=b.error||'Could not load the jobs.';return}
+    var rows=b.rows.filter(function(r){var ids=r.technician_ids||[];return !jobs.tech||(jobs.tech==='none'?!ids.length:ids.indexOf(jobs.tech)>=0)});
+    list.textContent='';
+    if(!rows.length){list.appendChild(el('div',{class:C.card},[emptyState('No jobs','Nothing booked '+(jobs.tech?'for this technician ':'')+'on this day.')]));return}
+    rows.forEach(function(r){
+      var name=el('button',{type:'button',class:'text-left font-display text-lg font-semibold hover:text-royal',text:r.full_name});name.onclick=function(){openRequest(r)};
+      list.appendChild(el('article',{class:C.card+' grid gap-3 p-4 sm:grid-cols-[8.5rem_minmax(0,1fr)_auto] sm:items-start sm:p-5'},[
+        el('div',{},[el('span',{class:'block font-display text-base font-semibold tabular-nums',text:r.window_time||''}),el('span',{class:'block text-[13px] text-muted',text:r.window_name||''})]),
+        el('div',{class:'min-w-0'},[
+          el('div',{class:'flex flex-wrap items-center gap-2'},[name,pill(confirmed(r)?'booked':'contacted',confirmed(r)?'Confirmed':'Requested')]),
+          el('p',{class:'mt-0.5 text-sm',text:r.service_name+' · '+r.vehicle}),
+          el('a',{class:C.contact+' mt-1.5 text-sm',href:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(r.location),target:'_blank',rel:'noopener'},[r.location]),
+          el('p',{class:'mt-1.5 text-[13px] font-semibold '+(r.technician_names.length?'text-navy':'text-[#8a5300]'),text:r.technician_names.length?r.technician_names.join(', '):'No technician yet'}),
+          r.notes?el('p',{class:'mt-2 rounded-lg bg-canvas px-3 py-2 text-[13px] whitespace-pre-wrap',text:r.notes}):null]),
+        el('a',{class:C.secondary+' '+C.small+' justify-self-start',href:'tel:'+r.phone,html:ICON.phone},[' Call'])]))});
+  });
+}
+$('jobs-tech').onchange=function(){jobs.tech=$('jobs-tech').value;try{localStorage.setItem('tmi-jobs-tech',jobs.tech)}catch(e){}loadJobs()};
+$('jobs-prev').onclick=function(){jobs.day=addDay(jobs.day||todayCentral(),-1);loadJobs()};
+$('jobs-next').onclick=function(){jobs.day=addDay(jobs.day||todayCentral(),1);loadJobs()};
+$('jobs-today').onclick=function(){jobs.day=todayCentral();loadJobs()};
+$('jobs-tomorrow').onclick=function(){jobs.day=addDay(todayCentral(),1);loadJobs()};
 
 // ---- requests ----
 function shortType(r){return (r.request_type_label||'').replace(/^Request a Service:\\s*/,'').replace(/^Request an?\\s*/,'')}
@@ -684,7 +782,9 @@ function requestItem(r){
 
 // ---- request side panel ----
 var drawerR=null,drawerFrom=null;
-function openRequest(r){
+function openRequest(r,fromAddress){
+  var path='/admin/request/'+r.id;
+  if(!fromAddress&&location.pathname!==path)history[$('drawer').open?'replaceState':'pushState'](null,'',path);
   if(!$('drawer').open){drawerFrom=document.activeElement;document.documentElement.style.overflow='hidden'}
   drawerR=r;renderDrawer();
   $$('#list article').forEach(function(a){a.firstChild.classList.toggle(C.rqOpen,a.getAttribute('data-id')===r.id)});
@@ -692,18 +792,27 @@ function openRequest(r){
   $('drawer-body').scrollTop=0;
 }
 function closeDrawer(){if($('drawer').open)$('drawer').close()}
-$('drawer').addEventListener('close',function(){drawerR=null;document.documentElement.style.overflow='';$$('#list button').forEach(function(n){n.classList.remove(C.rqOpen)});if(drawerFrom&&drawerFrom.isConnected)drawerFrom.focus()});
+// Opening /admin/request/<id> directly (a shared link or a refresh).
+function openRequestById(id,fromAddress){
+  api('/api/admin/requests/'+id).then(function(b){
+    if(b.status===401)return start();
+    if(!b.row){toast(b.error||'Could not open that request',true);history.replaceState(null,'',pagePath(current,state.status));return}
+    openRequest(b.row,fromAddress!==false);
+  });
+}
+$('drawer').addEventListener('close',function(){drawerR=null;if(readPath().request)history.replaceState(null,'',pagePath(current,state.status));document.documentElement.style.overflow='';$$('#list button').forEach(function(n){n.classList.remove(C.rqOpen)});if(drawerFrom&&drawerFrom.isConnected)drawerFrom.focus()});
 $('drawer').addEventListener('click',function(e){if(e.target===$('drawer'))closeDrawer()});
 // After a change: redraw the panel and whatever page is underneath.
 function redraw(r){
   if(drawerR&&drawerR.id===r.id)renderDrawer();
   loadStats();
-  if(current==='requests')loadRequests();else if(current==='board')loadBoard();else if(current==='calendar')loadCalendar();
+  if(current==='requests')loadRequests();else if(current==='board')loadBoard();else if(current==='calendar')loadCalendar();else if(current==='jobs')loadJobs();
 }
 function sec(title,kids,extra){return el('section',{class:'rounded-xl border border-line bg-white p-4 sm:p-5'+(extra?' '+extra:'')},[el('h3',{class:'mb-3 text-xs font-semibold tracking-[0.08em] text-muted uppercase',text:title})].concat(kids))}
 // Changing status sometimes needs a word first (emails the customer, or frees a booked time).
 function statusAsk(r,to){
   var slot=slotOf(r),holding=function(s){return HOLDING.indexOf(s)>=0};
+  if(r.status==='booked'&&to==='closed')return r.review_sent_at?{title:'Mark the job done?',text:'A review request was already sent to '+r.email+', so no email goes out this time.',ok:'Mark done'}:{title:'Mark the job done?',text:'Emails '+r.email+' a thank-you with buttons to review you on Google and Facebook.',ok:'Mark done & email'};
   if(to==='booked'&&slot&&r.confirmed_slot!==slot)return {title:'Confirm '+r.full_name+'’s appointment?',text:'Marks it Booked and emails '+r.email+' the confirmation for '+whenText(r)+'.',ok:'Confirm & email'};
   if(slot&&holding(r.status)&&!holding(to))return {title:'Move to '+label(to)+'?',text:'This frees '+whenText(r)+' for other customers. '+r.full_name+' is not emailed; to tell them, use Cancel appointment instead.',ok:'Move to '+label(to)};
   return null;
@@ -721,9 +830,11 @@ function renderDrawer(){
       el('h2',{class:'mt-2 truncate font-display text-xl font-semibold',id:'drawer-title',text:r.full_name}),
       el('p',{class:'mt-0.5 text-[13px] text-muted',text:r.service_name+' · Received '+fmt(r.created_at,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' ('+ago(r.created_at)+')'})]),
     close]));
+  var copy=el('button',{type:'button',class:C.secondary+' '+C.small,html:ICON.link},[' Copy link']);
+  copy.onclick=function(){var link=location.origin+'/admin/request/'+r.id;(navigator.clipboard?navigator.clipboard.writeText(link):Promise.reject()).then(function(){toast('Link copied. Anyone on the team can open it.')},function(){window.prompt('Copy the link to this request:',link)})};
   head.appendChild(el('div',{class:'mt-3 flex flex-wrap gap-2'},[
     el('a',{class:C.secondary+' '+C.small,href:'tel:'+r.phone,html:ICON.phone},[' Call '+r.phone]),
-    el('a',{class:C.secondary+' '+C.small,href:'mailto:'+r.email,html:ICON.mail},[' Email'])]));
+    el('a',{class:C.secondary+' '+C.small,href:'mailto:'+r.email,html:ICON.mail},[' Email']),copy]));
 
   // Body: main column (the work) and a narrow side column (status, people, delete).
   var body=$('drawer-body');body.textContent='';
@@ -775,7 +886,7 @@ function renderDrawer(){
         api('/api/admin/requests/'+r.id,'PATCH',{status:to}).then(function(b){select.disabled=false;
           if(b.status===401)return start();
           if(!b.row){select.value=r.status;say(sStatus,'bad',b.error||'Could not save');return}
-          Object.assign(r,b.row);toast(r.full_name+' moved to '+label(r.status)+emailNote(b.emailed,'confirmation',r.email),b.emailed==='failed');redraw(r)})})};
+          Object.assign(r,b.row);toast(r.full_name+' moved to '+label(r.status)+emailNote(b.emailed,'confirmation',r.email)+emailNote(b.reviewed,'review request',r.email),b.emailed==='failed'||b.reviewed==='failed');redraw(r)})})};
     side.appendChild(sec('Status',[selectBox(select),sStatus,el('p',{class:'mt-2 text-xs text-muted',text:'Saves as soon as you change it.'})]));
   }else side.appendChild(sec('Status',[pill(r.status,label(r.status))]));
   side.appendChild(sec('Technicians',[techPicker(r,function(){redraw(r)})]));
@@ -945,9 +1056,10 @@ function quoteBox(r){
   if(r.request_type!=='quotation'&&!r.quote)return null;
   var q=r.quote,wrap=el('div',{class:'rounded-xl border border-line bg-white p-4'});
   var head=el('div',{class:'flex items-start justify-between gap-3'},[el('span',{},[el('span',{class:'block text-xs font-semibold text-muted',text:'Quotation'}),el('span',{class:'mt-0.5 block font-semibold',text:q?usd(q.total_cents):'Not sent yet'})]),
-    r.quote_accepted_at?pill('booked','Accepted'):q&&q.sent_at?pill('contacted','Sent'):null]);
+    r.quote_accepted_at?pill('booked','Accepted'):r.quote_declined_at?pill('closed','Declined'):q&&q.sent_at?pill('contacted','Sent'):null]);
   wrap.appendChild(head);
-  if(q&&q.sent_at)wrap.appendChild(el('p',{class:'mt-1 text-[13px] text-muted',text:r.quote_accepted_at?'The customer booked from this quote on '+fmt(r.quote_accepted_at,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'. Confirm the time in the Appointment box.':'Sent '+fmt(q.sent_at,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+(q.sent_by?' by '+q.sent_by:'')+'. The customer books from the link in the email.'}));
+  if(q&&q.sent_at&&r.quote_declined_at)wrap.appendChild(el('p',{class:'mt-1 text-[13px] text-muted',text:'The customer declined on '+fmt(r.quote_declined_at,{month:'short',day:'numeric'})+'.'}));
+  else if(q&&q.sent_at)wrap.appendChild(el('p',{class:'mt-1 text-[13px] text-muted',text:r.quote_accepted_at?'The customer booked from this quote on '+fmt(r.quote_accepted_at,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'. Confirm the time in the Appointment box.':'Sent '+fmt(q.sent_at,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+(q.sent_by?' by '+q.sent_by:'')+'. The customer books from the link in the email. If they haven’t booked after 3 days, they get one reminder.'}));
   var edit=can('requests.edit')&&!r.quote_accepted_at&&r.request_type==='quotation'&&HOLDING.indexOf(r.status)>=0;
   if(!edit){
     if(q)wrap.appendChild(el('ul',{class:'mt-3 divide-y divide-line text-sm'},q.items.map(function(i){return el('li',{class:'flex justify-between gap-3 py-1.5'},[el('span',{text:i.label}),el('span',{class:'tabular-nums',text:usd(i.cents)})])})));
@@ -978,6 +1090,11 @@ function quoteBox(r){
   wrap.appendChild(list);
   wrap.appendChild(el('div',{class:'mt-2 flex items-center justify-between gap-2'},[add,el('span',{class:'text-sm'},['Total ',total])]));
   wrap.appendChild(el('label',{class:'mt-3 block'},[el('span',{class:C.label,text:'Note (optional)'}),note]));
+  if(q&&q.sent_at){var dec=el('button',{type:'button',class:C.dangerSoft+' '+C.small,text:'Customer declined'});
+    dec.onclick=function(){confirmBox({title:'Mark the quote as declined?',text:'Moves '+r.full_name+' to Done so it leaves the open work. No email is sent, and the booking link stops working.',ok:'Mark declined',danger:true}).then(function(yes){if(!yes)return;busy(dec,true);
+      api('/api/admin/requests/'+r.id+'/quote/decline','POST',{}).then(function(b){busy(dec,false);if(b.status===401)return start();if(!b.row){err.textContent=b.error||'Could not save';return}Object.assign(r,b.row);toast('Quote marked declined');redraw(r)})})};
+    buttons.appendChild(dec)}
+  if(q&&q.sent_at&&r.quote_followup_at)wrap.appendChild(el('p',{class:'mt-2 text-[13px] text-muted',text:'Follow-up sent '+fmt(r.quote_followup_at,{month:'short',day:'numeric'})+'.'}));
   wrap.appendChild(err);wrap.appendChild(buttons);
   return wrap;
 }
@@ -1122,7 +1239,7 @@ function moveCard(r,to){
       if(b.status===401)return start();
       if(!b.row){shift(to,from);toast(b.error||'Could not move '+r.full_name,true);$('board-live').textContent='Move failed. '+r.full_name+' is back in '+COL_NAMES[from]+'.';return}
       Object.assign(r,b.row);renderBoard();loadStats();
-      toast(r.full_name+' moved to '+COL_NAMES[to]+emailNote(b.emailed,'confirmation',r.email),b.emailed==='failed');
+      toast(r.full_name+' moved to '+COL_NAMES[to]+emailNote(b.emailed,'confirmation',r.email)+emailNote(b.reviewed,'review request',r.email),b.emailed==='failed'||b.reviewed==='failed');
       var c=document.querySelector('#board [data-id="'+r.id+'"]');if(c)c.focus();
     });
   });
@@ -1204,11 +1321,14 @@ function renderAgenda(){
 $('cal-prev').onclick=function(){var d=dayOf(cal.month+'-01');d.setUTCMonth(d.getUTCMonth()-1);cal.month=dayStr(d).slice(0,7);cal.selected=cal.month+'-01';loadCalendar()};
 $('cal-next').onclick=function(){var d=dayOf(cal.month+'-01');d.setUTCMonth(d.getUTCMonth()+1);cal.month=dayStr(d).slice(0,7);cal.selected=cal.month+'-01';loadCalendar()};
 $('cal-today').onclick=function(){cal.month='';loadCalendar()};
-$('cal-schedule').onclick=function(){location.hash='settings';go('settings')};
-$('cal-remind').onclick=function(){var b=$('cal-remind');confirmBox({title:'Send tomorrow’s reminders now?',text:'Customers with a confirmed appointment tomorrow get a reminder email. Anyone already reminded for that time is skipped. The live site also does this every morning.',ok:'Send reminders'}).then(function(yes){if(!yes)return;busy(b,true);
+$('cal-schedule').onclick=function(){go('settings')};
+$('cal-remind').onclick=function(){var b=$('cal-remind');confirmBox({title:'Send tomorrow’s reminders now?',text:'Customers with a confirmed appointment tomorrow get a reminder, and quotes nobody has booked after 3 days get one follow-up. No one gets the same email twice. The live site also does this every morning.',ok:'Send now'}).then(function(yes){if(!yes)return;busy(b,true);
   api('/api/admin/reminders','POST',{}).then(function(res){busy(b,false);if(res.status===401)return start();
     if(res.status!==200)return toast(res.error||'Could not send reminders',true);
-    toast(res.sent?'Sent '+res.sent+' reminder'+(res.sent===1?'':'s')+(res.failed?', '+res.failed+' failed':''):res.failed?res.failed+' reminder'+(res.failed===1?'':'s')+' could not be sent':'Nobody to remind for tomorrow',res.failed>0)})})};
+    var f=res.followUps||{},parts=[];
+    parts.push(res.sent?res.sent+' appointment reminder'+(res.sent===1?'':'s'):'no appointment reminders');
+    parts.push(f.sent?f.sent+' quote follow-up'+(f.sent===1?'':'s'):'no quote follow-ups');
+    toast('Sent '+parts.join(' and ')+((res.failed||f.failed)?'. '+((res.failed||0)+(f.failed||0))+' could not be sent':''),(res.failed||f.failed)>0)})})};
 
 // ---- booking schedule (Settings) ----
 var sched=null,schedDefaults=null;

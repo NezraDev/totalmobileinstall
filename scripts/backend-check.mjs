@@ -158,7 +158,7 @@ const contactRequest = (body = valid) =>
 
 // 7. Admin accounts: superadmin, invites with email codes, roles, deactivation, resets.
 {
-  assert.deepEqual(adminConfig.path, ['/admin', '/api/admin/*']);
+  assert.deepEqual(adminConfig.path, ['/admin', '/admin/*', '/api/admin/*']);
   const hash = hashAdminPassword('boss password 123');
   assert.equal(verifyAdminPassword('boss password 123', hash), true);
   assert.equal(verifyAdminPassword('wrong', hash), false);
@@ -676,7 +676,8 @@ const contactRequest = (body = valid) =>
   const first = await sendReminders({ db, sendMail: async (m) => mails.push(m) });
   assert.deepEqual(first, { day: tomorrow, sent: 1, failed: 0 });
   assert.match(mails[2].subject, /tomorrow/);
-  assert.deepEqual((await (await post('/api/admin/reminders', {})).json()), { day: tomorrow, sent: 0, failed: 0 }, 'Never twice');
+  const again = await (await post('/api/admin/reminders', {})).json();
+  assert.deepEqual({ day: again.day, sent: again.sent, failed: again.failed }, { day: tomorrow, sent: 0, failed: 0 }, 'Never twice');
 
   // Cancel: closes it, frees the window, emails the customer.
   const cancelled = await (await post(`/api/admin/requests/${id}/cancel`, {})).json();
@@ -881,4 +882,81 @@ const contactRequest = (body = valid) =>
 
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians and quotations.');
+// 14. Review request after a job, declined quotes, quote follow-ups, request links, Overview numbers.
+{
+  const { sendQuoteFollowUps } = await import('../server/reminders.mjs');
+  const db = fakeDb();
+  const mails = [];
+  let clock = Date.now();
+  const env = { SUPERADMIN_EMAIL: 'flow@example.test', ADMIN_PASSWORD: 'the whole flow 1', ACTION_TOKEN_SECRET: 'flow-secret' };
+  const admin = createAdminHandler({ env, db, now: () => clock, sendMail: async (m) => mails.push(m) });
+  const call = (path, init = {}) =>
+    admin(new Request(`https://site.test${path}`, { ...init, headers: { Origin: 'https://site.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), '10.4.4.4');
+  const login = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: env.SUPERADMIN_EMAIL, password: env.ADMIN_PASSWORD }) });
+  const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
+  const patch = (id, body) => call(`/api/admin/requests/${id}`, { method: 'PATCH', headers, body: JSON.stringify(body) });
+
+  // Every admin address is the same page; a request opens by its own link.
+  for (const path of ['/admin', '/admin/board', '/admin/requests/new', '/admin/request/00000000-0000-4000-8000-000000000001'])
+    assert.equal((await call(path)).status, 200, path);
+  const { config: adminConfig } = await import('../netlify/functions/admin.mjs');
+  assert.ok(adminConfig.path.includes('/admin/*'));
+
+  let day = addDays(centralNow(clock).date, 2);
+  while (!dateOpen(day, clock)) day = addDays(day, 1);
+  const job = await db.insertRequest({ requestType: 'appointment', fullName: 'Rae Review', phone: '5045550160', email: 'rae@example.test', serviceId: 'windshield-repair', vehicle: '2018 Honda Fit', location: 'Gretna', preferredDate: day, preferredWindow: '0700-1000', heardFrom: 'facebook' });
+  assert.equal((await (await call(`/api/admin/requests/${job}`, { headers })).json()).row.full_name, 'Rae Review');
+  assert.equal((await call('/api/admin/requests/00000000-0000-4000-8000-00000000ffff', { headers })).status, 404);
+
+  // Booked, then Done: thank-you with the Google review link, once.
+  await patch(job, { technicians: ['calvin-washington'] });
+  await patch(job, { status: 'booked' });
+  const done = await (await patch(job, { status: 'closed' })).json();
+  assert.equal(done.reviewed, 'sent');
+  assert.match(mails.at(-1).subject, /Thank you/);
+  assert.match(mails.at(-1).text, /Calvin Washington took good care of you/);
+  assert.match(mails.at(-1).html, /Review us on Google[\s\S]*Review us on Facebook/);
+  assert.ok(mails.at(-1).html.includes('href="https://g.page/r/CWRXjofGbfR6EBM/review"'));
+  assert.ok(mails.at(-1).html.includes('href="https://www.facebook.com/totalmobileinstall/"'));
+  assert.ok(mails.at(-1).text.includes('Google: https://g.page/r/CWRXjofGbfR6EBM/review'));
+  await patch(job, { status: 'booked' });
+  assert.equal((await (await patch(job, { status: 'closed' })).json()).reviewed, null, 'Only once');
+  const notJob = await db.insertRequest({ requestType: 'quotation', fullName: 'No Job', phone: '5045550161', email: 'nojob@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: 'x', heardFrom: 'referral' });
+  assert.equal((await (await patch(notJob, { status: 'closed' })).json()).reviewed, null, 'Not booked: no review request');
+
+  // Quotes: one follow-up after 3 days, none for declined or booked quotes; resending allows another.
+  const sendQuote = (id) => call(`/api/admin/requests/${id}/quote`, { method: 'POST', headers, body: JSON.stringify({ items: [{ label: 'Windshield', amount: '300' }] }) });
+  const waiting = await db.insertRequest({ requestType: 'quotation', fullName: 'Wes Waiting', phone: '5045550162', email: 'wes@example.test', serviceId: 'windshield-replacement', vehicle: '2019 Kia Soul', location: 'x' });
+  const declining = await db.insertRequest({ requestType: 'quotation', fullName: 'Dee Decline', phone: '5045550163', email: 'dee@example.test', serviceId: 'windshield-replacement', vehicle: 'x', location: 'x' });
+  await sendQuote(waiting);
+  await sendQuote(declining);
+  const declined = await (await call(`/api/admin/requests/${declining}/quote/decline`, { method: 'POST', headers, body: '{}' })).json();
+  assert.equal(declined.row.status, 'closed');
+  assert.ok(declined.row.quote_declined_at);
+  assert.equal((await call(`/api/admin/requests/${job}/quote/decline`, { method: 'POST', headers, body: '{}' })).status, 400);
+  const before = mails.length;
+  const early = await sendQuoteFollowUps({ db, sendMail: async (m) => mails.push(m), now: clock + 86400000, secret: 'flow-secret', base: 'https://site.test' });
+  assert.equal(early.sent, 0, 'Not before 3 days');
+  clock += 4 * 86400000;
+  // Four days on, sign in again (sessions last 12 hours).
+  const relogin = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: env.SUPERADMIN_EMAIL, password: env.ADMIN_PASSWORD }) });
+  headers.cookie = relogin.headers.get('set-cookie').split(';')[0];
+  const nudge = await (await call('/api/admin/reminders', { method: 'POST', headers, body: '{}' })).json();
+  assert.equal(nudge.followUps.sent, 1, 'Only the waiting quote');
+  const followUp = mails.at(-1);
+  assert.equal(followUp.to, 'wes@example.test');
+  assert.match(followUp.text, /Just checking in on your windshield replacement quote \(\$300\.00\)/);
+  assert.match(followUp.text, /https:\/\/site\.test\/book-appointment\?t=/);
+  assert.equal(mails.length, before + 1);
+  assert.equal((await sendQuoteFollowUps({ db, sendMail: async (m) => mails.push(m), now: clock, secret: 'flow-secret', base: 'https://site.test' })).sent, 0, 'Once');
+  await sendQuote(waiting);
+  assert.equal(db.rows.find((r) => r.id === waiting).quote_followup_at, null, 'Resending allows another follow-up');
+
+  // Overview numbers.
+  const stats = await (await call('/api/admin/stats', { headers })).json();
+  assert.deepEqual({ sent: stats.quotes.sent, declined: stats.quotes.declined, waiting: stats.quotes.waiting }, { sent: 2, declined: 1, waiting: 1 });
+  assert.equal(stats.quotes.sentValue, 60000);
+  assert.deepEqual(stats.sources, { website: 0, facebook: 1, referral: 1, other: 0 });
+}
+
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians, quotations, review requests, quote follow-ups and request links.');

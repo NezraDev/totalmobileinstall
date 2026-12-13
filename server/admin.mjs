@@ -23,9 +23,9 @@ import {
   windowTime,
 } from '../src/content/schedule.js';
 import { loadSchedule, saveSchedule } from './schedule.mjs';
-import { buildAppointmentEmail, buildQuoteEmail } from './appointmentEmail.mjs';
+import { buildAppointmentEmail, buildQuoteEmail, buildReviewEmail } from './appointmentEmail.mjs';
 import { checkQuote, createQuoteToken, newQuoteVersion } from './quote.mjs';
-import { sendReminders, slotOf } from './reminders.mjs';
+import { sendQuoteFollowUps, sendReminders, slotOf } from './reminders.mjs';
 import {
   DEFAULT_TECHNICIANS,
   TECHNICIAN_LIMITS,
@@ -491,7 +491,27 @@ export function createAdminHandler({
       const urgent = await db.count('requests', { status: 'eq.new', request_type: 'eq.urgent' });
       const { rows } = await db.listRequests({ status: 'new', limit: 6, offset: 0 });
       const [schedule, team] = await Promise.all([loadSchedule(db), loadTechnicians(db)]);
+      // Quotes sent from admin: how many were booked, declined or are still waiting, and their value.
+      const quoted = await db.select('requests', { quote_sent_at: 'not.is.null' }, { limit: 2000 });
+      const quotes = { sent: quoted.length, booked: 0, declined: 0, waiting: 0, sentValue: 0, bookedValue: 0 };
+      for (const q of quoted) {
+        const cents = q.quote?.total_cents || 0;
+        quotes.sentValue += cents;
+        if (q.quote_accepted_at) {
+          quotes.booked += 1;
+          quotes.bookedValue += cents;
+        } else if (q.quote_declined_at) quotes.declined += 1;
+        else if (HOLDING_STATUSES.includes(q.status)) quotes.waiting += 1;
+      }
+      // How customers heard about us (the optional form question).
+      const sources = Object.fromEntries(
+        await Promise.all(
+          ['website', 'facebook', 'referral', 'other'].map(async (s) => [s, await db.count('requests', { heard_from: `eq.${s}` })]),
+        ),
+      );
       return json(200, {
+        quotes,
+        sources,
         counts,
         total: Object.values(counts).reduce((a, b) => a + b, 0),
         urgent,
@@ -637,7 +657,29 @@ export function createAdminHandler({
           emailed = await notifyCustomer('confirmed', row, schedule, team);
           if (emailed === 'sent') [row] = await db.update('requests', filter, { confirmed_slot: slotOf(row) });
         }
-        return row ? json(200, { row: shapeRequest(row, schedule, team), emailed }) : json(404, { error: 'Not found.' });
+        // A booked job marked Done: thank the customer and ask for a Google review, once.
+        let reviewed = null;
+        if (row && row.status === 'closed' && before.status === 'booked' && !row.review_sent_at && row.email && body.review !== false) {
+          reviewed = 'off';
+          if (sendMail) {
+            try {
+              await sendMail({ to: row.email, ...buildReviewEmail({ row, technicians: technicianNames(row.technician_ids, team) }) });
+              reviewed = 'sent';
+              [row] = await db.update('requests', filter, { review_sent_at: new Date(now()).toISOString() });
+            } catch (error) {
+              console.error('[admin] Review email failed', { errorType: error?.name || 'unknown' });
+              reviewed = 'failed';
+            }
+          }
+        }
+        return row ? json(200, { row: shapeRequest(row, schedule, team), emailed, reviewed }) : json(404, { error: 'Not found.' });
+      }
+      if (method === 'GET') {
+        need('requests.view');
+        const [found] = await db.select('requests', filter, { limit: 1 });
+        if (!found) return json(404, { error: 'This request was not found. It may have been deleted.' });
+        const [schedule, team] = await Promise.all([loadSchedule(db), loadTechnicians(db)]);
+        return json(200, { row: shapeRequest(found, schedule, team) });
       }
       if (method === 'DELETE') {
         need('requests.delete');
@@ -647,6 +689,21 @@ export function createAdminHandler({
     }
 
     // Send (or update and resend) a quotation with its booking link.
+    // The customer said no: close the quote so it leaves the open work.
+    const declineMatch = path.match(/^\/api\/admin\/requests\/([^/]+)\/quote\/decline$/);
+    if (declineMatch && method === 'POST') {
+      need('requests.edit');
+      if (!UUID.test(declineMatch[1])) throw new HttpError(400, 'Bad id.');
+      const filter = { id: `eq.${declineMatch[1]}` };
+      const [before] = await db.select('requests', filter, { limit: 1 });
+      if (!before) return json(404, { error: 'Not found.' });
+      if (before.request_type !== 'quotation' || before.quote_accepted_at)
+        throw new HttpError(400, 'Only open quotation requests can be declined.');
+      const [row] = await db.update('requests', filter, { status: 'closed', quote_declined_at: new Date(now()).toISOString() });
+      const [schedule, team] = await Promise.all([loadSchedule(db), loadTechnicians(db)]);
+      return json(200, { row: shapeRequest(row, schedule, team) });
+    }
+
     const quoteMatch = path.match(/^\/api\/admin\/requests\/([^/]+)\/quote$/);
     if (quoteMatch && method === 'POST') {
       need('requests.edit');
@@ -665,6 +722,8 @@ export function createAdminHandler({
       let [row] = await db.update('requests', filter, {
         quote: { ...quote, v: newQuoteVersion(), sent_at: sentAt, sent_by: actor.email },
         quote_sent_at: sentAt,
+        quote_followup_at: null,
+        quote_declined_at: null,
         ...(before.status === 'new' ? { status: 'contacted' } : {}),
       });
       const [schedule, team] = await Promise.all([loadSchedule(db), loadTechnicians(db)]);
@@ -731,7 +790,9 @@ export function createAdminHandler({
     if (path === '/api/admin/reminders' && method === 'POST') {
       need('requests.edit');
       if (!sendMail) throw new HttpError(503, 'Email sending is not set up yet.');
-      return json(200, await sendReminders({ db, sendMail, now: now() }));
+      const reminders = await sendReminders({ db, sendMail, now: now() });
+      const followUps = await sendQuoteFollowUps({ db, sendMail, now: now(), secret: env.ACTION_TOKEN_SECRET, base: linkBase });
+      return json(200, { ...reminders, followUps });
     }
 
     if (path === '/api/admin/team' && method === 'GET') {
@@ -830,7 +891,8 @@ export function createAdminHandler({
   return async (request, ip = 'unknown') => {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
-    if (path === '/admin' && request.method === 'GET') return adminPage();
+    // Every admin address (/admin, /admin/board, /admin/request/<id>…) is the same page.
+    if ((path === '/admin' || path.startsWith('/admin/')) && request.method === 'GET') return adminPage();
     if (!db || !superEmail || !superHash)
       return json(503, {
         error: plainPassword && plainPassword.length < 12

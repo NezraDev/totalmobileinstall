@@ -397,7 +397,7 @@ export async function startContactServer(env = process.env) {
     if (path.startsWith('/api/vehicles/')) return vehicles(request, ip);
     if (path === '/api/availability') return availability(request, ip);
     if (path === '/api/quote' || path === '/api/quote/book') return quote(request, ip);
-    return path === '/admin' || path.startsWith('/api/admin/')
+    return path === '/admin' || path.startsWith('/admin/') || path.startsWith('/api/admin/')
       ? admin(request, ip)
       : contact(request, ip);
   };

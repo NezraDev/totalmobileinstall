@@ -224,8 +224,56 @@ try {
   assert.match(mails.at(-1).text, /book-appointment\?t=/);
   assert.equal(db.rows.find((row) => row.id === quoteJob).status, 'contacted');
   await boss.locator('#drawer button:has-text("Update & resend")').waitFor();
+  // The customer said no.
+  await boss.click('#drawer button:has-text("Customer declined")');
+  await boss.click('#confirm-ok');
+  await boss.waitForSelector('#toasts >> text=Quote marked declined');
+  assert.ok(db.rows.find((row) => row.id === quoteJob).quote_declined_at);
+  assert.equal(db.rows.find((row) => row.id === quoteJob).status, 'closed');
+
+  // Addresses have no #: each page and each request has its own.
+  const path = () => new URL(boss.url()).pathname + new URL(boss.url()).hash;
+  assert.equal(path(), `/admin/request/${quoteJob}`);
   await boss.click('#drawer-close');
+  assert.equal(path(), '/admin/requests');
+  await boss.click('#nav-board');
+  assert.equal(path(), '/admin/board');
+
+  // A booked job with a technician: the Jobs page shows it; marking it Done asks for a review.
+  const jobId = await db.insertRequest({ requestType: 'appointment', fullName: 'Jo Jobs', phone: '5045550191', email: 'jo@example.test', serviceId: 'windshield-repair', vehicle: '2020 Ford Escape', location: 'Harvey', preferredDate: apptDay, preferredWindow: '0700-1000' });
+  await db.updateRequest(jobId, { status: 'booked', technician_ids: ['kentrell-foster'] });
+  await boss.click('#nav-jobs');
+  assert.equal(path(), '/admin/jobs');
+  await boss.selectOption('#jobs-tech', 'kentrell-foster');
+  while (!(await boss.locator('#jobs-list >> text=Jo Jobs').count())) {
+    await boss.click('#jobs-next');
+    await boss.waitForTimeout(150);
+  }
+  assert.match(await boss.textContent('#jobs-list'), /Harvey[\s\S]*Kentrell Foster/);
+  await boss.selectOption('#jobs-tech', 'calvin-washington');
+  await boss.waitForSelector('#jobs-list >> text=No jobs');
+  await boss.selectOption('#jobs-tech', 'kentrell-foster');
+  await boss.click('#jobs-list >> text=Jo Jobs');
+  assert.equal(path(), `/admin/request/${jobId}`);
+
+  // Reload on the request's own address: it opens again. Back closes it.
+  await boss.reload();
+  await boss.waitForSelector('#drawer[open] >> text=Jo Jobs');
+  assert.equal(path(), `/admin/request/${jobId}`);
+  await boss.goBack();
+  await boss.waitForSelector('#drawer', { state: 'hidden' });
+  assert.equal(path(), '/admin/requests', 'After a reload, Back goes to All requests');
+  await boss.goForward();
+  await boss.waitForSelector('#drawer[open] >> text=Jo Jobs');
+  await boss.selectOption('#drawer-status', 'closed');
+  await boss.waitForSelector('#confirm[open] >> text=review you on Google and Facebook');
+  await boss.click('#confirm-ok');
+  await boss.waitForSelector('#toasts >> text=Review request emailed to jo@example.test');
+  assert.match(mails.at(-1).subject, /Thank you/);
+  await boss.keyboard.press('Escape');
   await boss.click('#nav-overview');
+  await boss.waitForSelector('#quote-stats >> text=Declined');
+  assert.match(await boss.textContent('#quote-value'), /quoted/);
 
   await boss.click('#tab-team');
   await boss.fill('#new-email', 'viewer@example.test');
@@ -270,7 +318,7 @@ try {
   await boss.click('#logout');
   await boss.click('#confirm-ok');
   await boss.waitForSelector('#v-login', { state: 'visible' });
-  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, board drag and drop, no Spam, top-bar calendar button, calendar, request side panel, appointment confirm/move/cancel, booking schedule settings, technicians, quotations and sign-out.');
+  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, board drag and drop, no Spam, top-bar calendar button, calendar, request side panel, appointment confirm/move/cancel, booking schedule settings, technicians, quotations, declined quotes, addresses without #, Jobs page, review request and sign-out.');
 } finally {
   await browser.close();
   server.close();

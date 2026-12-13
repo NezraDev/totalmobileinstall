@@ -89,6 +89,10 @@ alter table requests add column if not exists technician_ids text[] not null def
 alter table requests add column if not exists quote jsonb;
 alter table requests add column if not exists quote_sent_at timestamptz;
 alter table requests add column if not exists quote_accepted_at timestamptz;
+-- Quote declined by the customer; the one follow-up for an unbooked quote; the review request after a job.
+alter table requests add column if not exists quote_declined_at timestamptz;
+alter table requests add column if not exists quote_followup_at timestamptz;
+alter table requests add column if not exists review_sent_at timestamptz;
 alter table requests add column if not exists reminder_sent_for text;
 create unique index if not exists requests_window_held_idx
   on requests (preferred_date, preferred_window)

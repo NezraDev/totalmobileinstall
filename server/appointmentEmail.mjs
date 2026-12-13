@@ -188,3 +188,60 @@ ${lines.map((l) => `<tr><td class="tmi-ink tmi-line" style="${cell}">${escapeHtm
   });
   return { subject: `Your quote from ${business.name}: ${total}`, text, html };
 }
+
+/** After a booked job is marked Done: thanks, and a link to review us on Google. */
+export function buildReviewEmail({ row, technicians = [] }) {
+  const firstName = String(row.full_name || '').trim().split(/\s+/)[0] || 'there';
+  const service = findService(row.service_id)?.name || row.service_id;
+  const who = technicians.length ? technicians.join(' and ') : 'our team';
+  const text = [
+    `Hi ${firstName},`,
+    `Thank you for choosing ${business.name} for your ${service.toLowerCase()}. We hope ${who} took good care of you.`,
+    'If you have a minute, a quick review helps other New Orleans drivers find a team they can trust:',
+    `Google: ${business.googleReviewUrl}`,
+    `Facebook: ${business.facebookReviewUrl}`,
+    `Anything not right? Call us at ${business.phone} and we'll make it right.`,
+    business.fullName,
+  ].join('\n');
+  const html = emailShell({
+    title: 'Thank you',
+    heading: 'Thank you for choosing us',
+    intro: `Hi ${firstName}, thank you for choosing ${business.name}. We hope ${who} took good care of you.`,
+    body: `<tr><td style="padding:28px 32px 0;">
+<p class="tmi-ink" style="margin:0;font:400 16px/25px ${FONT};color:${INK};">If you have a minute, a quick review on Google or Facebook helps other New Orleans drivers find a team they can trust. It only takes a few taps.</p>
+</td></tr>`,
+    note: '',
+    buttons: [actionButton('Review us on Google', business.googleReviewUrl, '#d30103'), actionButton('Review us on Facebook', business.facebookReviewUrl, BLUE)].join(''),
+    footnote: `Anything not right with the work? Call us at ${business.phone} and we’ll make it right.`,
+  });
+  return { subject: `Thank you from ${business.name}`, text, html };
+}
+
+/** A friendly nudge a few days after a quote that hasn't been booked yet. */
+export function buildQuoteFollowUpEmail({ row, link }) {
+  const firstName = String(row.full_name || '').trim().split(/\s+/)[0] || 'there';
+  const service = findService(row.service_id)?.name || row.service_id;
+  const total = usd(row.quote?.total_cents || 0);
+  const text = [
+    `Hi ${firstName},`,
+    `Just checking in on your ${service.toLowerCase()} quote (${total}) for your ${row.vehicle}.`,
+    `If you're happy with it, you can pick a day and time here: ${link}`,
+    `Questions about the quote? Call us at ${business.phone}.`,
+    business.fullName,
+  ].join('\n');
+  const html = emailShell({
+    title: 'Your quote',
+    heading: 'Still interested?',
+    intro: `Hi ${firstName}, just checking in on your ${service.toLowerCase()} quote.`,
+    body: section('Your quote', [
+      { label: 'Service', value: service },
+      { label: 'Vehicle', value: row.vehicle },
+      { label: 'Total', value: total },
+    ]),
+    note: '',
+    buttons: [actionButton('Book your appointment', link, '#d30103'), actionButton(`Call ${business.phone}`, business.phoneHref, BLUE)].join(''),
+    afterButtons: `<p class="tmi-ink" style="margin:14px 0 0;font:400 14px/21px ${FONT};color:${INK};">Button not working? Copy this link into your browser:<br><a class="tmi-link" href="${escapeHtml(link)}" style="color:${BLUE};font-weight:600;word-break:break-all;">${escapeHtml(link)}</a></p>`,
+    footnote: 'Questions about the price? Call us and we’ll talk it through. If you’ve decided not to go ahead, no need to reply.',
+  });
+  return { subject: `Your quote from ${business.name}: ${total}`, text, html };
+}

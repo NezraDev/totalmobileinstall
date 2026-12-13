@@ -1,5 +1,10 @@
 // In-memory stand-in for server/db.mjs, used by tests. Supports eq. and is.null filters.
+import { HOLDING_STATUSES } from '../src/content/schedule.js';
+
 let clock = 0;
+// Mirrors the requests_window_held_idx unique index in supabase/schema.sql.
+const holds = (r) => r.preferred_window && HOLDING_STATUSES.includes(r.status);
+const conflict = () => Object.assign(new Error('Supabase status 409'), { status: 409 });
 export function fakeDb({ failInsert = false, failRate = false } = {}) {
   const tables = {};
   const hits = new Map();
@@ -44,11 +49,19 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
         ...structuredClone(defaults[name] || {}),
         ...structuredClone(row),
       };
+      if (name === 'requests' && holds(created) && table(name).some((r) => holds(r) && r.preferred_date === created.preferred_date && r.preferred_window === created.preferred_window))
+        throw conflict();
       table(name).push(created);
       return structuredClone(created);
     },
     async update(name, filters, patch) {
       const rows = table(name).filter((r) => matches(r, filters));
+      if (name === 'requests')
+        for (const r of rows) {
+          const next = { ...r, ...patch };
+          if (holds(next) && table(name).some((o) => o !== r && holds(o) && o.preferred_date === next.preferred_date && o.preferred_window === next.preferred_window))
+            throw conflict();
+        }
       rows.forEach((r) => Object.assign(r, structuredClone(patch)));
       return structuredClone(rows);
     },
@@ -68,6 +81,8 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
           service_id: values.serviceId,
           vehicle: values.vehicle,
           location: values.location,
+          preferred_date: values.preferredDate || null,
+          preferred_window: values.preferredWindow || null,
         })
       ).id;
     },
@@ -80,6 +95,13 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
         (r) => !term || ['full_name', 'email', 'phone', 'vehicle', 'location'].some((c) => String(r[c] || '').toLowerCase().includes(term)),
       );
       return { rows, total: rows.length };
+    },
+    async listAppointments({ from, to }) {
+      return structuredClone(
+        table('requests')
+          .filter((r) => holds(r) && r.preferred_date >= from && r.preferred_date <= to)
+          .sort((a, b) => (a.preferred_date + a.preferred_window > b.preferred_date + b.preferred_window ? 1 : -1)),
+      );
     },
     async count(name, filters = {}) {
       return (await db.select(name, filters)).length;

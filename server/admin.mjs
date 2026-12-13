@@ -11,6 +11,7 @@ import { adminPage } from './adminPage.mjs';
 import { findService } from '../src/content/services.js';
 import { requestTypes } from '../src/integrations/contactValidation.js';
 import { business } from '../src/content/business.js';
+import { isRealDate, windowIds, windowText } from '../src/content/schedule.js';
 
 export const PERMISSIONS = [
   'requests.view',
@@ -294,6 +295,7 @@ export function createAdminHandler({
     ...row,
     service_name: findService(row.service_id)?.name || row.service_id,
     request_type_label: requestTypes[row.request_type] || row.request_type,
+    window_label: windowText(row.preferred_window) || null,
   });
 
   // ---- routes ----
@@ -458,6 +460,23 @@ export function createAdminHandler({
       return json(200, { ok: true, signedOut: removed.length });
     }
 
+    // Appointments holding a time window, for the calendar page (at most ~6 weeks).
+    if (path === '/api/admin/appointments' && method === 'GET') {
+      need('requests.view');
+      const from = url.searchParams.get('from') || '';
+      const to = url.searchParams.get('to') || '';
+      if (!isRealDate(from) || !isRealDate(to) || from > to || Date.parse(to) - Date.parse(from) > 45 * 86400000)
+        throw new HttpError(400, 'Give from and to dates, at most 45 days apart.');
+      const rows = await db.listAppointments({ from, to });
+      // By day, then morning, midday, afternoon (the database sorts window names alphabetically).
+      rows.sort((a, b) =>
+        a.preferred_date === b.preferred_date
+          ? windowIds.indexOf(a.preferred_window) - windowIds.indexOf(b.preferred_window)
+          : a.preferred_date < b.preferred_date ? -1 : 1,
+      );
+      return json(200, { rows: rows.map(shapeRequest) });
+    }
+
     if (path === '/api/admin/requests' && method === 'GET') {
       need('requests.view');
       const status = url.searchParams.get('status') || '';
@@ -486,7 +505,15 @@ export function createAdminHandler({
           patch.notes = body.notes;
         }
         if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to update.');
-        const [row] = await db.update('requests', filter, patch);
+        let row;
+        try {
+          [row] = await db.update('requests', filter, patch);
+        } catch (error) {
+          // Reopening a request whose time window another request now holds.
+          if (error?.status === 409)
+            throw new HttpError(409, 'Another request now holds this time window. Keep it closed, or ask the customer for a new time.');
+          throw error;
+        }
         return row ? json(200, { row: shapeRequest(row) }) : json(404, { error: 'Not found.' });
       }
       if (method === 'DELETE') {

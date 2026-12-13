@@ -10,6 +10,12 @@ import {
 } from '../netlify/functions/contact.mjs';
 import { createActionToken } from '../server/requestActions.mjs';
 
+import { addDays, centralNow, dateOpen } from '../src/content/schedule.js';
+
+// An open weekday a few days ahead, for appointment requests (which need a day and window).
+let openDay = addDays(centralNow().date, 3);
+while (!dateOpen(openDay)) openDay = addDays(openDay, 1);
+
 const origin = 'https://website.test';
 const env = {
   ALLOWED_ORIGINS: origin,
@@ -22,6 +28,8 @@ const valid = {
   email: 'customer@example.test',
   serviceId: 'windshield-replacement',
   requestType: 'appointment',
+  preferredDate: openDay,
+  preferredWindow: 'midday',
   vehicle: '2022 Toyota Camry',
   location: '70119',
   website: '',

@@ -7,7 +7,7 @@ Everything is optional at runtime: if the Supabase variables are missing, the fo
 ## 1. Create the database (free, no card)
 
 1. Sign up at supabase.com with GitHub and create a project (region: US East).
-2. Open **SQL Editor → New query**, paste `supabase/schema.sql`, click **Run**. (Already ran an older version? Run the whole file again; it's safe to re-run.)
+2. Open **SQL Editor → New query**, paste `supabase/schema.sql`, click **Run**. (Already ran an older version? Run the whole file again; it's safe to re-run. The appointment calendar needs this: it adds the `preferred_window` column and the one-job-per-window rule.)
 3. Open **Project Settings → API** and copy the **Project URL** and the **service_role** key.
 
 Tip: create a second free project for testing and use it on the `develop` branch deploy.
@@ -46,6 +46,8 @@ For local development, put the same values in `.env.local` (gitignored).
 - **Database down?** The form falls back to email-only, and rate limits fall back to memory.
 - **Rate limits** are stored as SHA-256 hashes only (no IPs or emails). Old hits are deleted after one day.
 - **Action links** emailed before `ACTION_TOKEN_SECRET` existed keep working for their 7 days.
+- **Appointment calendar.** Customers pick a weekday and one of three windows: Morning 7–10 AM, Midday 10 AM–1 PM or Afternoon 1–5 PM (New Orleans time), from today up to 60 days ahead. A same-day window needs 2 hours' notice. Each window takes **one job**. A window is held as soon as it's requested (status New or Contacted), stays held once the team marks it **Booked** (confirmed), and is freed again when the request is set to Closed or Spam. A database rule enforces this, so two people can't take the same window even at the same moment; the second person is asked to choose another. `/api/availability` (`server/availability.mjs`) tells the form which windows are held. It returns only dates and window names, never customer details. Urgent requests skip the calendar. The admin **Calendar** page shows the month with every held window; click a day for its list, and click a name to open the request. Changing the rules (hours, days, capacity) is done in `src/content/schedule.js` plus the window list in `supabase/schema.sql`.
+- **The form keeps its answers** in the browser tab (sessionStorage) for 12 hours, so a refresh doesn't lose them. They are removed once the request is sent.
 - **Vehicle lookups** (`/api/vehicles/*`, `server/vehicles.mjs`) call NHTSA vPIC: free, no key, nothing to set up. A complete VIN fills in year, make and model; picking a make and year loads its models. Customer IPs never reach NHTSA. If NHTSA is down, the form lets the customer type the vehicle instead. Limited to 60 lookups per 10 minutes per IP.
 - **Admin** sessions last 12 hours and end when the browser closes. With "Remember me" ticked they last 30 days, then the person signs in again. Sessions are stored server-side. Sign-in attempts are limited to 10 per 15 minutes per IP and per email.
 
@@ -74,4 +76,4 @@ Fill `.env.local`, run `npm run start:email`, and open http://localhost:3001/adm
 
 ## Tests
 
-`npm run test:backend` (also part of `npm run check`) runs everything with fakes: no database, network or email. `npm run test:admin-browser` drives the admin page in Edge: sign-in, invite, email code, roles and deactivation. `npm run test:form-browser` drives the request form in Edge with fake vehicle and contact responses: area dropdown, VIN auto-fill, year/make/model and the typed fallbacks.
+`npm run test:backend` (also part of `npm run check`) runs everything with fakes: no database, network or email. `npm run test:admin-browser` drives the admin page in Edge: sign-in, invite, email code, roles and deactivation. `npm run test:form-browser` drives the request form in Edge with fake vehicle and contact responses: area dropdown, VIN auto-fill, year/make/model, the typed fallbacks, the appointment calendar (held windows, full days, urgent requests) and keeping the form after a refresh. The admin browser test also checks the Calendar page.

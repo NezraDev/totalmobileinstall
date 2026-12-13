@@ -3,6 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
+import { addDays, centralNow, dateOpen } from '../src/content/schedule.js';
+
+// An open weekday a few days ahead, for appointment requests (which need a day and window).
+let openDay = addDays(centralNow().date, 3);
+while (!dateOpen(openDay)) openDay = addDays(openDay, 1);
+
 // This script never contacts a real endpoint. All requests are intercepted below.
 const realFetch = globalThis.fetch;
 const endpoint = 'https://contact.example.test/request';
@@ -68,9 +74,10 @@ const valid = {
   email: 'customer@example.test',
   serviceId: 'windshield-replacement',
   requestType: 'appointment',
+  preferredWindow: 'midday',
   vehicle: '2020 Test Vehicle',
   location: '70126',
-  preferredDate: '',
+  preferredDate: openDay,
   message: 'A test request that will never be sent.',
   website: '',
 };

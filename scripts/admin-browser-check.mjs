@@ -6,6 +6,10 @@ import { createServer } from 'node:http';
 import { chromium } from '@playwright/test';
 import { createAdminHandler, hashAdminPassword } from '../server/admin.mjs';
 import { fakeDb } from './fakeDb.mjs';
+import { addDays, centralNow, dateOpen } from '../src/content/schedule.js';
+
+let apptDay = addDays(centralNow().date, 2);
+while (!dateOpen(apptDay)) apptDay = addDays(apptDay, 1);
 
 const db = fakeDb();
 await db.insertRequest({
@@ -16,6 +20,17 @@ await db.insertRequest({
   serviceId: 'windshield-replacement',
   vehicle: '2021 Honda Civic',
   location: '70119',
+});
+await db.insertRequest({
+  requestType: 'appointment',
+  fullName: 'Casey Appointment',
+  phone: '5045550111',
+  email: 'casey@example.test',
+  serviceId: 'windshield-repair',
+  vehicle: '2019 Toyota Camry',
+  location: '70119',
+  preferredDate: apptDay,
+  preferredWindow: 'midday',
 });
 const mails = [];
 const handle = createAdminHandler({
@@ -68,6 +83,17 @@ try {
   const kept = (await boss.context().cookies()).find((c) => c.name === 'tmi_admin');
   assert.ok(kept.expires - Date.now() / 1000 > 29 * 24 * 3600, 'Remember me keeps the cookie for 30 days');
   assert.equal(await boss.isVisible('#v-login'), false);
+  await boss.click('#nav-overview');
+
+  // Calendar: the held window shows on its day; clicking it opens the request.
+  await boss.click('#nav-calendar');
+  if (apptDay.slice(0, 7) !== centralNow().date.slice(0, 7)) await boss.click('#cal-next');
+  await boss.click(`#cal-grid button[aria-label^="${new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(new Date(apptDay + 'T12:00:00Z'))}"]`);
+  await boss.waitForSelector('#agenda >> text=Casey Appointment');
+  assert.match(await boss.textContent('#agenda'), /Midday/);
+  assert.match(await boss.textContent('#agenda'), /Requested/);
+  await boss.click('#agenda >> text=Casey Appointment');
+  await boss.waitForSelector('#list >> text=Midday (10 AM–1 PM)');
   await boss.click('#nav-overview');
 
   await boss.click('#tab-team');

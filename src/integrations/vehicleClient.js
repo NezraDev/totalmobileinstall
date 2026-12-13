@@ -1,19 +1,8 @@
 /** Vehicle lookups through our own /api/vehicles endpoint (server/vehicles.mjs). */
-import { CONTACT_ENDPOINT } from './emailClient.js';
-
-// Same host as the contact endpoint: /api/vehicles in production, the local
-// email server (VITE_CONTACT_ENDPOINT) during development.
-function vehicleBase() {
-  if (CONTACT_ENDPOINT.startsWith('/')) return '/api/vehicles';
-  try {
-    return new URL('/api/vehicles', CONTACT_ENDPOINT).href;
-  } catch {
-    return '';
-  }
-}
+import { apiUrl } from './apiBase.js';
 
 async function getJson(path, signal) {
-  const base = vehicleBase();
+  const base = apiUrl('/api/vehicles');
   if (!base) throw new Error('unavailable');
   const response = await fetch(`${base}${path}`, {
     headers: { Accept: 'application/json' },

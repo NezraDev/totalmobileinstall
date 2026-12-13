@@ -24,6 +24,7 @@ export const formCopy = {
     area: 'City or neighborhood',
     location: 'Street address or ZIP code',
     preferredDate: 'Preferred date (optional)',
+    preferredWindow: 'Preferred day and time',
     message: 'Anything else we should know? (optional)',
     website: 'Website',
   },
@@ -52,6 +53,11 @@ export const formCopy = {
   areaHint: 'For mobile service within 40 miles of New Orleans',
   plateHint: 'Include the state if known, for example: ABC123 (LA).',
   locationHint: 'House number and street, or your ZIP code.',
+  scheduleHint:
+    'Pick a weekday, then a time window. We hold it for you and call to confirm. Times are New Orleans time.',
+  urgentNote:
+    'Urgent requests skip the calendar. We’ll call you as soon as possible to arrange the visit.',
+  slotTaken: 'Someone just requested that time. Choose another window.',
   dateHint:
     'Requested date only. Times are confirmed by the team in Central Time.',
   required: 'Fields marked * are required.',

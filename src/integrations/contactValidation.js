@@ -1,4 +1,5 @@
 import { currentServiceId, services } from '../content/services.js';
+import { isRealDate, windowIds, windowOpen } from '../content/schedule.js';
 
 export const requestTypes = {
   urgent: 'Request a Service: Urgent / Rush',
@@ -15,6 +16,7 @@ export const limits = {
   vehicle: 160,
   location: 200,
   preferredDate: 10,
+  preferredWindow: 12,
   message: 3000,
   website: 200,
 };
@@ -29,7 +31,7 @@ export function normalizedPayload(payload = {}) {
 }
 
 /** Returns a field-name -> readable error object. Endpoint validation remains required. */
-export function validateContactRequest(payload) {
+export function validateContactRequest(payload, now = Date.now()) {
   const values = normalizedPayload(payload);
   const errors = {};
   const selectedService = services.find(
@@ -51,8 +53,21 @@ export function validateContactRequest(payload) {
     errors.vehicle = 'Enter your vehicle year, make, and model.';
   if (!values.location)
     errors.location = 'Enter the service address or ZIP code.';
-  if (values.preferredDate && !/^\d{4}-\d{2}-\d{2}$/.test(values.preferredDate))
+  if (values.preferredDate && !isRealDate(values.preferredDate))
     errors.preferredDate = 'Choose a valid preferred date.';
+  // Appointments need a day and a time window; a window always needs its day.
+  if (values.preferredWindow && !windowIds.includes(values.preferredWindow))
+    errors.preferredWindow = 'Choose a listed time window.';
+  else if (values.requestType === 'appointment' && (!values.preferredDate || !values.preferredWindow))
+    errors.preferredWindow = 'Choose a day and time window for your appointment.';
+  else if (values.preferredWindow && !values.preferredDate)
+    errors.preferredWindow = 'Choose a day for this time window.';
+  else if (
+    values.preferredWindow &&
+    !errors.preferredDate &&
+    !windowOpen(values.preferredDate, values.preferredWindow, now)
+  )
+    errors.preferredWindow = 'That time is no longer available. Choose another.';
   for (const [key, maximum] of Object.entries(limits)) {
     if (values[key].length > maximum)
       errors[key] = `Keep this field to ${maximum} characters or fewer.`;

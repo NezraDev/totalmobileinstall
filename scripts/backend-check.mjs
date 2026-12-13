@@ -13,6 +13,10 @@ import { config as adminConfig } from '../netlify/functions/admin.mjs';
 import { fakeDb } from './fakeDb.mjs';
 import { createVehicleHandler } from '../server/vehicles.mjs';
 import { config as vehiclesConfig } from '../netlify/functions/vehicles.mjs';
+import { createAvailabilityHandler } from '../server/availability.mjs';
+import { config as availabilityConfig } from '../netlify/functions/availability.mjs';
+import { validateContactRequest } from '../src/integrations/contactValidation.js';
+import { addDays, centralNow, dateOpen, isWeekday, windowOpen } from '../src/content/schedule.js';
 
 const origin = 'https://website.test';
 const valid = {
@@ -21,7 +25,7 @@ const valid = {
   phone: '5045550100',
   email: 'customer@example.test',
   serviceId: 'windshield-replacement',
-  requestType: 'appointment',
+  requestType: 'quotation',
   vehicle: '2022 Toyota Camry',
   location: '70119',
   website: '',
@@ -435,4 +439,82 @@ const contactRequest = (body = valid) =>
   assert.equal(last.status, 429, 'Lookups are limited per IP');
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes and vehicle lookups.');
+// 9. Appointment windows: rules, one booking per window, availability and the admin calendar.
+{
+  let day = addDays(centralNow().date, 3);
+  while (!dateOpen(day)) day = addDays(day, 1);
+  let saturday = day;
+  while (isWeekday(saturday)) saturday = addDays(saturday, 1);
+  const appt = { ...valid, requestType: 'appointment', preferredDate: day, preferredWindow: 'morning' };
+
+  // Shared rules (browser and server).
+  assert.deepEqual(validateContactRequest(appt), {});
+  assert.ok(validateContactRequest({ ...appt, preferredWindow: '' }).preferredWindow, 'Appointments need a window');
+  assert.ok(validateContactRequest({ ...appt, preferredWindow: 'night' }).preferredWindow, 'Only listed windows');
+  assert.ok(validateContactRequest({ ...appt, preferredDate: saturday }).preferredWindow, 'Weekdays only');
+  assert.ok(validateContactRequest({ ...appt, preferredDate: addDays(centralNow().date, 90) }).preferredWindow, 'At most 60 days ahead');
+  assert.ok(validateContactRequest({ ...valid, preferredWindow: 'morning' }).preferredWindow, 'A window needs a day');
+  assert.deepEqual(validateContactRequest({ ...valid, preferredDate: day }), {}, 'A quotation may give a day only');
+  // Same-day windows need two hours' notice (9 AM Central on a weekday: midday is too soon, afternoon is fine).
+  const nineAm = Date.parse(`${day}T15:00:00Z`);
+  assert.equal(windowOpen(day, 'morning', nineAm), false);
+  assert.equal(windowOpen(day, 'midday', nineAm), false);
+  assert.equal(windowOpen(day, 'afternoon', nineAm), true);
+
+  const db = fakeDb();
+  const sent = [];
+  const handle = createContactHandler({
+    env: { ALLOWED_ORIGINS: origin, RESEND_API_KEY: 'k', ACTION_TOKEN_SECRET: 'a' },
+    db,
+    send: async (_url, options) => {
+      sent.push(JSON.parse(options.body));
+      return Response.json({ id: 'resend-id' });
+    },
+    sendCopy: null,
+  });
+  const first = await handle(contactRequest(appt));
+  assert.equal(first.status, 202);
+  assert.equal(db.rows[0].preferred_window, 'morning');
+  assert.match(sent[0].text, /Morning \(7–10 AM\)/, 'The team email names the window');
+  const second = await handle(contactRequest({ ...appt, email: 'other@example.test', fullName: 'Other Person' }));
+  assert.equal(second.status, 409, 'A held window is refused');
+  assert.ok((await second.json()).fieldErrors.preferredWindow);
+  assert.equal(sent.length, 1, 'No email for a refused booking');
+  assert.equal((await handle(contactRequest({ ...appt, email: 'third@example.test', preferredWindow: 'midday' }))).status, 202, 'Other windows stay open');
+
+  // Availability: dates and window names only.
+  assert.deepEqual(availabilityConfig.path, ['/api/availability']);
+  const availability = createAvailabilityHandler({ env: { ALLOWED_ORIGINS: origin }, db });
+  const free = await availability(new Request(`https://backend.test/api/availability?from=${day}&to=${day}`), '1.2.3.4');
+  const freeBody = await free.json();
+  assert.deepEqual(Object.keys(freeBody.taken), [day]);
+  assert.deepEqual([...freeBody.taken[day]].sort(), ['midday', 'morning']);
+  assert.doesNotMatch(JSON.stringify(freeBody), /Test Customer|example\.test|70119/, 'No personal details');
+  assert.equal((await availability(new Request('https://backend.test/api/availability?from=bad'), '1.2.3.4')).status, 400);
+  assert.equal((await availability(new Request('https://backend.test/api/availability', { method: 'POST' }), '1.2.3.4')).status, 405);
+  const noDb = createAvailabilityHandler({ env: {}, db: null });
+  assert.deepEqual(await (await noDb(new Request('https://backend.test/api/availability'), '1.2.3.4')).json(), { taken: {}, live: false });
+
+  // Closing a request frees its window.
+  await db.updateRequest(db.rows[0].id, { status: 'closed' });
+  assert.equal((await handle(contactRequest({ ...appt, email: 'fourth@example.test' }))).status, 202, 'Freed window can be booked');
+
+  // Admin calendar, and reopening a request whose window is now held.
+  const adminDb = db;
+  const calAdmin = createAdminHandler({ env: { SUPERADMIN_EMAIL: 'cal@example.test', ADMIN_PASSWORD: 'calendar password' }, db: adminDb, sendMail: async () => {} });
+  const calCall = (path, init = {}) =>
+    calAdmin(new Request(`https://cal.test${path}`, { ...init, headers: { Origin: 'https://cal.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), '10.8.8.8');
+  const signIn = await calCall('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: 'cal@example.test', password: 'calendar password' }) });
+  const calCookie = signIn.headers.get('set-cookie').split(';')[0];
+  const apptRes = await calCall(`/api/admin/appointments?from=${day}&to=${day}`, { headers: { cookie: calCookie } });
+  const apptRows = (await apptRes.json()).rows;
+  assert.deepEqual(apptRows.map((row) => row.preferred_window), ['morning', 'midday'], 'Held windows, in order');
+  assert.equal(apptRows[0].window_label, 'Morning (7–10 AM)');
+  assert.equal((await calCall(`/api/admin/appointments?from=${day}&to=${addDays(day, 60)}`, { headers: { cookie: calCookie } })).status, 400, 'At most 45 days');
+  assert.equal((await calCall(`/api/admin/appointments?from=${day}&to=${day}`)).status, 401);
+  const reopen = await calCall(`/api/admin/requests/${db.rows[0].id}`, { method: 'PATCH', headers: { cookie: calCookie }, body: JSON.stringify({ status: 'new' }) });
+  assert.equal(reopen.status, 409, 'Cannot reopen into a window another request holds');
+  assert.match((await reopen.json()).error, /holds this time window/);
+}
+
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups and appointment windows.');

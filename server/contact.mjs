@@ -215,7 +215,7 @@ export function createContactHandler({
       return reply(400, { accepted: false });
     if (payload.website) return reply(422, { accepted: false });
     const values = normalizedPayload(payload);
-    const fieldErrors = validateContactRequest(values);
+    const fieldErrors = validateContactRequest(values, now());
     if (values.preferredDate) {
       const today = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'America/Chicago',
@@ -243,9 +243,26 @@ export function createContactHandler({
       return reply(429, { accepted: false });
     const service = findService(values.serviceId);
     // Save first: if the email fails, the lead is still in the database for the team.
-    const savedId = await saveSafely('Request could not be saved', () =>
-      db.insertRequest(values),
-    );
+    // Saving also holds the time window; the database refuses a window already held.
+    let savedId = null;
+    if (db) {
+      try {
+        savedId = await db.insertRequest(values);
+      } catch (error) {
+        if (error?.status === 409 && values.preferredWindow)
+          return reply(409, {
+            accepted: false,
+            fieldErrors: {
+              preferredWindow:
+                'Someone just requested that time. Choose another window.',
+            },
+          });
+        console.error('[contact] Request could not be saved', {
+          errorType:
+            error && typeof error.name === 'string' ? error.name : 'unknown',
+        });
+      }
+    }
     const savedReply = () =>
       reply(202, { accepted: true, requestId: savedId, copySent: false });
     const email = buildRequestEmail({ values, service, receivedAt: now() });
@@ -351,14 +368,17 @@ export async function startContactServer(env = process.env) {
       ...env,
     },
   });
-  // Local only: also serve the admin page and vehicle lookups (separate Netlify Functions in production).
+  // Local only: also serve the admin page, vehicle lookups and availability (separate Netlify Functions in production).
   const { createAdminHandler } = await import('./admin.mjs');
   const admin = createAdminHandler({ env });
   const { createVehicleHandler } = await import('./vehicles.mjs');
   const vehicles = createVehicleHandler({ env });
+  const { createAvailabilityHandler } = await import('./availability.mjs');
+  const availability = createAvailabilityHandler({ env });
   const handle = (request, ip) => {
     const path = new URL(request.url).pathname;
     if (path.startsWith('/api/vehicles/')) return vehicles(request, ip);
+    if (path === '/api/availability') return availability(request, ip);
     return path === '/admin' || path.startsWith('/api/admin/')
       ? admin(request, ip)
       : contact(request, ip);

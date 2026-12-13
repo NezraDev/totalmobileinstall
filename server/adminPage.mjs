@@ -97,6 +97,15 @@ const C = {
   avatar: 'grid size-9 shrink-0 place-items-center rounded-full bg-[linear-gradient(135deg,#011bca,#010b3d)] font-display text-sm font-semibold text-white',
   menuItem: `flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-ink-2 transition-colors hover:bg-canvas hover:text-ink ${ring}`,
   inboxItem: `flex w-full cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-canvas ${ring}`,
+  calDay: 'flex min-h-[64px] cursor-pointer flex-col gap-1 border-r border-b border-line p-1.5 text-left transition-colors hover:bg-[#f7f8fd] focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-royal/30 aria-pressed:bg-[#eef1ff] sm:min-h-[104px] sm:p-2 [&:nth-child(7n)]:border-r-0',
+  calDayOut: 'bg-[#fafbfd] text-[#a3aabb]',
+  calNum: 'grid size-7 place-items-center rounded-full text-[13px] font-semibold tabular-nums',
+  calToday: 'bg-navy text-white',
+  calChip: 'hidden truncate rounded px-1.5 py-0.5 text-left text-xs font-medium sm:block',
+  calChipReq: 'bg-[#fff1d1] text-[#7a4b00]',
+  calChipOk: 'bg-[#ddf4e6] text-[#0b6b34]',
+  calDot: 'size-1.5 rounded-full sm:hidden',
+  agendaItem: `flex w-full cursor-pointer items-center gap-4 px-5 py-3.5 text-left transition-colors hover:bg-[#f7f8fd] ${ring} focus-visible:ring-inset`,
   toast: 'pointer-events-auto flex animate-rise items-center gap-3 rounded-xl bg-night px-4 py-3 text-sm text-white shadow-pop motion-reduce:animate-none',
   toastBad: 'pointer-events-auto flex animate-rise items-center gap-3 rounded-xl bg-[#a10002] px-4 py-3 text-sm text-white shadow-pop motion-reduce:animate-none',
 };
@@ -206,6 +215,7 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 <p class="${sectionLabel} pt-3">Workspace</p>
 <button class="${C.navItem}" data-nav="overview" id="nav-overview">${ICON.grid}<span>Overview</span></button>
 <button class="${C.navItem}" data-nav="requests" data-status="" id="nav-requests">${ICON.inbox}<span>All requests</span><span class="${C.navCount}" data-count="total" hidden></span></button>
+<button class="${C.navItem}" data-nav="calendar" id="nav-calendar">${ICON.calendar}<span>Calendar</span></button>
 <p class="${sectionLabel}">By status</p>
 <div id="nav-statuses"></div>
 <div id="nav-admin">
@@ -260,6 +270,29 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 <div class="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(320px,1fr)]">
 <div class="${C.card} overflow-hidden"><div class="flex items-center justify-between gap-3 px-5 pt-5 pb-4"><div><h3 class="font-display text-base font-semibold">Needs attention</h3><p class="text-[13px] text-muted">Newest requests still marked New.</p></div><button class="${C.secondary} ${C.small}" data-goto="new">View all</button></div><div class="divide-y divide-line border-t border-line" id="attention"></div></div>
 <div class="${C.card} p-5"><h3 class="font-display text-base font-semibold">Pipeline</h3><p class="text-[13px] text-muted">Where every request stands.</p><div class="mt-5 flex h-3 overflow-hidden rounded-full bg-canvas" id="pipeline-bar"></div><ul class="mt-4 space-y-0.5" id="pipeline"></ul></div>
+</div>
+</div>
+</section>
+
+<section id="p-calendar" hidden>
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+<div class="flex items-center gap-2">
+<button class="${C.secondary} ${C.small} px-2.5" id="cal-prev" aria-label="Previous month"><span class="rotate-90">${ICON.chev}</span></button>
+<h2 class="min-w-44 text-center font-display text-lg font-semibold" id="cal-title" aria-live="polite"></h2>
+<button class="${C.secondary} ${C.small} px-2.5" id="cal-next" aria-label="Next month"><span class="-rotate-90">${ICON.chev}</span></button>
+<button class="${C.secondary} ${C.small}" id="cal-today">Today</button>
+</div>
+<div class="flex items-center gap-4 text-[13px] text-muted"><span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-[#f5c451]"></span>Requested</span><span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-[#16a058]"></span>Confirmed (booked)</span></div>
+</div>
+<p class="${C.alert} mt-0 mb-3" id="cal-error" role="alert"></p>
+<div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+<div class="${C.table}">
+<div class="grid grid-cols-7 border-b border-line bg-[#f8f9fc] text-center text-xs font-semibold text-muted" aria-hidden="true"><span class="py-2.5">Sun</span><span class="py-2.5">Mon</span><span class="py-2.5">Tue</span><span class="py-2.5">Wed</span><span class="py-2.5">Thu</span><span class="py-2.5">Fri</span><span class="py-2.5">Sat</span></div>
+<div class="grid grid-cols-7" id="cal-grid"></div>
+</div>
+<div class="${C.card} self-start overflow-hidden">
+<div class="border-b border-line px-5 pt-5 pb-4"><h3 class="font-display text-base font-semibold" id="agenda-title"></h3><p class="text-[13px] text-muted" id="agenda-sub"></p></div>
+<div class="divide-y divide-line" id="agenda"></div>
 </div>
 </div>
 </section>
@@ -372,8 +405,8 @@ var $$=function(sel,root){return [].slice.call((root||document).querySelectorAll
 var LABELS={'requests.view':'View requests','requests.edit':'Edit status and notes','requests.delete':'Delete requests','team.manage':'Manage team'};
 var ROLE_HELP={viewer:'Viewer: can see requests.',editor:'Editor: can see requests and update their status and notes.',manager:'Manager: full access to requests, and can invite and manage the team.',custom:'Custom: choose exactly what this person can do.'};
 var STATUSES=['new','contacted','booked','closed','spam'];
-var TITLES={overview:'Overview',requests:'Requests',team:'Team',profile:'Profile',settings:'Settings'};
-var SUBS={overview:'Your team at a glance.',requests:'Newest first. Times are New Orleans time.',team:'Invite people, choose what they can do, and turn access off when they leave.',profile:'Your account details.',settings:'Preferences and security.'};
+var TITLES={overview:'Overview',requests:'Requests',calendar:'Calendar',team:'Team',profile:'Profile',settings:'Settings'};
+var SUBS={overview:'Your team at a glance.',calendar:'Requested and confirmed appointments. New Orleans time.',requests:'Newest first. Times are New Orleans time.',team:'Invite people, choose what they can do, and turn access off when they leave.',profile:'Your account details.',settings:'Preferences and security.'};
 var me=null,stats=null,current='overview',state={page:1,status:'',q:'',pageSize:50,total:0},inviteToken='',open={},pending=null,refreshTimer=null;
 var prefs={compact:localStorage.getItem('tmi-admin-compact')==='1',refresh:localStorage.getItem('tmi-admin-refresh')!=='0',home:localStorage.getItem('tmi-admin-home')||'overview'};
 function el(tag,props,kids){var n=document.createElement(tag);for(var k in props||{}){var v=props[k];if(v===false||v==null)continue;if(k==='text')n.textContent=v;else if(k==='html')n.innerHTML=v;else n.setAttribute(k,v)}(kids||[]).forEach(function(c){if(c)n.appendChild(typeof c==='string'?document.createTextNode(c):c)});return n}
@@ -424,10 +457,10 @@ function enterApp(){
   $('tab-team').hidden=!can('team.manage');$('nav-admin').hidden=!can('team.manage');
   var viewing=can('requests.view');$('inbox-btn').hidden=!viewing;$('search-wrap').hidden=!viewing;
   buildStatusNav();applyPrefs();
-  var m=location.hash.match(/^#(overview|requests|team|profile|settings)(?:[/]([a-z]+))?$/);
+  var m=location.hash.match(/^#(overview|requests|calendar|team|profile|settings)(?:[/]([a-z]+))?$/);
   var page=m?m[1]:(viewing?prefs.home:'overview'),status=m&&STATUSES.indexOf(m[2])>=0?m[2]:'';
   if(page==='team'&&!can('team.manage'))page='overview';
-  if(page==='requests'&&!viewing)page='overview';
+  if((page==='requests'||page==='calendar')&&!viewing)page='overview';
   go(page,status);
   loadStats();startRefresh();
 }
@@ -435,7 +468,7 @@ function go(page,status){
   current=page;closeMenus();closeNav();
   if(page==='requests'){state.status=status||'';state.page=1}
   history.replaceState(null,'','#'+page+(page==='requests'&&state.status?'/'+state.status:''));
-  ['overview','requests','team','profile','settings'].forEach(function(p){$('p-'+p).hidden=p!==page});
+  ['overview','requests','calendar','team','profile','settings'].forEach(function(p){$('p-'+p).hidden=p!==page});
   $$('[data-nav]',$('sidebar')).forEach(function(b){var on=b.getAttribute('data-nav')===page&&(page!=='requests'||(b.getAttribute('data-status')||'')===state.status);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   $('page-title').textContent=page==='requests'?(state.status?cap(state.status)+' requests':'All requests'):TITLES[page];
   $('page-sub').textContent=SUBS[page];
@@ -444,6 +477,7 @@ function go(page,status){
   if(page==='team')loadTeam();
   if(page==='profile')renderProfile();
   if(page==='settings')renderSettings();
+  if(page==='calendar')loadCalendar();
   window.scrollTo(0,0);
 }
 $$('[data-nav]').forEach(function(b){b.onclick=function(){go(b.getAttribute('data-nav'),b.getAttribute('data-status')||'')}});
@@ -551,7 +585,7 @@ function requestItem(r){
       fact('Service',r.service_name),
       fact('Vehicle',r.vehicle),
       fact('Location',r.location),
-      fact('Preferred date',r.preferred_date?fmt(r.preferred_date+'T12:00:00Z',{weekday:'short',month:'short',day:'numeric',year:'numeric'}):''),
+      fact('Preferred date',r.preferred_date?fmt(r.preferred_date+'T12:00:00Z',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'})+(r.window_label?', '+r.window_label:''):''),
       fact('Received',fmt(r.created_at,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))]),
     flags.children.length?flags:null,
     r.message?el('p',{class:C.message,text:r.message}):null]);
@@ -666,6 +700,59 @@ $('set-compact').onchange=function(){prefs.compact=this.checked;localStorage.set
 $('set-refresh').onchange=function(){prefs.refresh=this.checked;localStorage.setItem('tmi-admin-refresh',prefs.refresh?'1':'0');startRefresh();toast(prefs.refresh?'Auto-refresh on':'Auto-refresh off')};
 $('set-home').onchange=function(){prefs.home=this.value;localStorage.setItem('tmi-admin-home',prefs.home);toast('Start page saved')};
 $('revoke-others').onclick=function(){var b0=this;confirmBox({title:'Sign out other devices?',text:'Every other browser using your account is signed out. You stay signed in here.',ok:'Sign out others',danger:true}).then(function(yes){if(!yes)return;busy(b0,true);api('/api/admin/sessions/others','DELETE').then(function(b){busy(b0,false);if(b.ok)toast(b.signedOut?'Signed out '+b.signedOut+' other session'+(b.signedOut===1?'':'s'):'No other devices were signed in');else toast(b.error||'Could not sign out other devices',true)})})};
+
+// ---- calendar ----
+var cal={month:'',selected:'',rows:[]};
+function dayStr(d){return d.toISOString().slice(0,10)}
+function dayOf(s){return new Date(s+'T12:00:00Z')}
+function addDay(s,n){var d=dayOf(s);d.setUTCDate(d.getUTCDate()+n);return dayStr(d)}
+function todayCentral(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
+function dayLabel(s,o){return new Intl.DateTimeFormat('en-US',Object.assign({timeZone:'UTC'},o||{weekday:'long',month:'long',day:'numeric'})).format(dayOf(s))}
+var WINDOW_ORDER={morning:0,midday:1,afternoon:2};
+var WINDOW_SHORT={morning:'7–10',midday:'10–1',afternoon:'1–5'};
+var WINDOW_TIME={morning:'7–10 AM',midday:'10 AM–1 PM',afternoon:'1–5 PM'};
+function confirmed(r){return r.status==='booked'}
+function loadCalendar(){
+  var today=todayCentral();
+  if(!cal.month){cal.month=today.slice(0,7);cal.selected=today}
+  var first=cal.month+'-01',start=addDay(first,-dayOf(first).getUTCDay()),days=[];
+  for(var d=start;days.length<42;d=addDay(d,1)){if(days.length>=35&&d.slice(0,7)!==cal.month)break;days.push(d)}
+  $('cal-title').textContent=dayLabel(first,{month:'long',year:'numeric'});
+  $('cal-error').textContent='';
+  var grid=$('cal-grid');grid.setAttribute('aria-busy','true');
+  api('/api/admin/appointments?from='+days[0]+'&to='+days[days.length-1]).then(function(b){
+    grid.removeAttribute('aria-busy');
+    if(b.status===401)return start();
+    if(!b.rows){$('cal-error').textContent=b.error||'Could not load appointments.';b.rows=[]}
+    cal.rows=b.rows.sort(function(a,c){return a.preferred_date===c.preferred_date?WINDOW_ORDER[a.preferred_window]-WINDOW_ORDER[c.preferred_window]:(a.preferred_date<c.preferred_date?-1:1)});
+    grid.textContent='';
+    days.forEach(function(d){
+      var items=cal.rows.filter(function(r){return r.preferred_date===d});
+      var out=d.slice(0,7)!==cal.month;
+      var cell=el('button',{type:'button',class:C.calDay+(out?' '+C.calDayOut:''),'aria-pressed':String(d===cal.selected),'aria-label':dayLabel(d)+', '+(items.length?items.length+' appointment'+(items.length===1?'':'s'):'no appointments')},[
+        el('span',{class:'flex items-center justify-between gap-1'},[el('span',{class:C.calNum+(d===today?' '+C.calToday:''),text:String(Number(d.slice(8)))}),items.length?el('span',{class:'flex gap-0.5'},items.map(function(r){return el('span',{class:C.calDot+' '+(confirmed(r)?'bg-[#16a058]':'bg-[#f5c451]')})})):null])
+      ].concat(items.slice(0,3).map(function(r){return el('span',{class:C.calChip+' '+(confirmed(r)?C.calChipOk:C.calChipReq),text:WINDOW_SHORT[r.preferred_window]+' '+r.full_name})}),items.length>3?[el('span',{class:'hidden px-1.5 text-xs font-medium text-muted sm:block',text:'+'+(items.length-3)+' more'})]:[]));
+      cell.onclick=function(){cal.selected=d;$$('[aria-pressed]',grid).forEach(function(n){n.setAttribute('aria-pressed','false')});cell.setAttribute('aria-pressed','true');renderAgenda()};
+      grid.appendChild(cell);
+    });
+    renderAgenda();
+  });
+}
+function renderAgenda(){
+  var d=cal.selected,items=cal.rows.filter(function(r){return r.preferred_date===d});
+  $('agenda-title').textContent=dayLabel(d);
+  $('agenda-sub').textContent=items.length?items.length+' of 3 windows held':'All three windows are free.';
+  var box=$('agenda');box.textContent='';
+  if(!items.length){box.appendChild(emptyState('Nothing booked','Requests that choose this day appear here.'));return}
+  items.forEach(function(r){var b=el('button',{class:C.agendaItem},[
+    el('span',{class:'w-20 shrink-0'},[el('span',{class:'block text-sm font-semibold',text:cap(r.preferred_window)}),el('span',{class:'block text-xs text-muted',text:WINDOW_TIME[r.preferred_window]||''})]),
+    el('span',{class:'min-w-0 flex-1'},[el('span',{class:C.main,text:r.full_name}),el('span',{class:C.sub,text:r.service_name+' · '+r.location})]),
+    pill(confirmed(r)?'booked':'contacted',confirmed(r)?'Confirmed':'Requested')]);
+    b.onclick=function(){openRequest(r)};box.appendChild(b)});
+}
+$('cal-prev').onclick=function(){var d=dayOf(cal.month+'-01');d.setUTCMonth(d.getUTCMonth()-1);cal.month=dayStr(d).slice(0,7);cal.selected=cal.month+'-01';loadCalendar()};
+$('cal-next').onclick=function(){var d=dayOf(cal.month+'-01');d.setUTCMonth(d.getUTCMonth()+1);cal.month=dayStr(d).slice(0,7);cal.selected=cal.month+'-01';loadCalendar()};
+$('cal-today').onclick=function(){cal.month='';loadCalendar()};
 
 start();
 })();`

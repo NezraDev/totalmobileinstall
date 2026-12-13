@@ -15,6 +15,8 @@ import {
 } from '../../integrations/emailClient';
 import { requestTypes } from '../../integrations/contactValidation';
 import { decodeVin, fetchModels } from '../../integrations/vehicleClient';
+import { fetchTaken } from '../../integrations/scheduleClient';
+import AppointmentPicker from '../ui/AppointmentPicker';
 import {
   OTHER_MAKE,
   isVin,
@@ -23,6 +25,10 @@ import {
 } from '../../content/vehicles';
 
 const OTHER = 'other';
+// The unsent request is kept for this browser tab, so a refresh doesn't lose it.
+// It is removed once the request is sent, and ignored after 12 hours.
+const DRAFT_KEY = 'tmi-request-draft';
+const DRAFT_MS = 12 * 60 * 60 * 1000;
 // Cities and neighborhoods from the 57-place service area, grouped by parish.
 const areaGroups = business.serviceAreas.map((parish) => ({
   name: parish.name,
@@ -45,6 +51,7 @@ const fieldSteps = {
   vehicle: 2,
   plateNumber: 2,
   preferredDate: 2,
+  preferredWindow: 2,
   fullName: 3,
   phone: 3,
   email: 3,
@@ -82,6 +89,7 @@ export default function BookingForm({
     plateNumber: '',
     location: initialLocation,
     preferredDate: '',
+    preferredWindow: '',
     message: '',
     website: '',
   }));
@@ -93,6 +101,89 @@ export default function BookingForm({
   const [models, setModels] = useState({ state: 'idle', list: [] });
   const [vinCheck, setVinCheck] = useState({ state: 'idle' });
   const lastVinRef = useRef('');
+  const [slots, setSlots] = useState({ state: 'loading', taken: {} });
+  const [slotsVersion, setSlotsVersion] = useState(0);
+  // Saving starts only after the kept draft has been put back, so it is never overwritten.
+  const [draftReady, setDraftReady] = useState(false);
+  const isUrgent = values.requestType === 'urgent';
+  const needsSlot = values.requestType === 'appointment';
+
+  // Bring back an unsent request after a refresh. Links that name a service or
+  // map location still win for those fields.
+  useEffect(() => {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+      if (draft?.values && Date.now() - draft.savedAt < DRAFT_MS) {
+        const keep = Object.fromEntries(
+          Object.entries(draft.values).filter(
+            ([key, value]) =>
+              key !== 'website' && key in values && typeof value === 'string',
+          ),
+        );
+        setValues((v) => ({
+          ...v,
+          ...keep,
+          ...(initialService ? { serviceId: selectedInitialService?.id || '' } : {}),
+          ...(initialLocation ? { location: initialLocation } : {}),
+        }));
+        if (draft.vinCheck?.state === 'found' && keep.vinNumber) {
+          lastVinRef.current = keep.vinNumber;
+          setVinCheck(draft.vinCheck);
+        }
+        if (stepped && Number.isInteger(draft.step))
+          setStep(Math.min(Math.max(1, draft.step), lastStep));
+      }
+    } catch {
+      // Storage blocked or a bad draft: start empty.
+    }
+    setDraftReady(true);
+  }, []);
+  useEffect(() => {
+    if (!draftReady || status === 'submitted') return;
+    try {
+      const { website, ...rest } = values;
+      sessionStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({
+          savedAt: Date.now(),
+          step,
+          values: rest,
+          vinCheck: vinCheck.state === 'found' ? vinCheck : null,
+        }),
+      );
+    } catch {
+      // Storage full or blocked: the form still works, it just isn't kept.
+    }
+  }, [draftReady, values, step, vinCheck, status]);
+
+  // Which appointment windows are already held.
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchTaken({ signal: controller.signal })
+      .then((taken) => setSlots({ state: 'ready', taken }))
+      .catch(() => {
+        if (!controller.signal.aborted) setSlots({ state: 'failed', taken: {} });
+      });
+    return () => controller.abort();
+  }, [slotsVersion]);
+  // A kept or chosen window that someone else has since taken is cleared.
+  useEffect(() => {
+    const { preferredDate: d, preferredWindow: w } = values;
+    if (d && w && (slots.taken[d] || []).includes(w)) {
+      setValues((v) => ({ ...v, preferredWindow: '' }));
+      setErrors((e) => ({ ...e, preferredWindow: c.slotTaken }));
+    }
+  }, [slots.taken]);
+  function chooseSlot({ date, window: w }) {
+    setValues((v) => ({ ...v, preferredDate: date, preferredWindow: w }));
+    setErrors((current) => {
+      const next = { ...current };
+      delete next.preferredDate;
+      delete next.preferredWindow;
+      return next;
+    });
+    if (status === 'failed') setStatus('idle');
+  }
   const years = vehicleYears();
   const makeIsOther = values.vehicleMake === OTHER_MAKE;
   // Type the model when the make is not listed, the list failed, or it is not in the list.
@@ -124,6 +215,7 @@ export default function BookingForm({
   // Fill year, make and model from a complete VIN.
   useEffect(() => {
     const vin = values.vinNumber;
+    if (!draftReady) return undefined;
     if (!isVin(vin) || vin === lastVinRef.current) {
       if (!isVin(vin)) setVinCheck({ state: 'idle' });
       return undefined;
@@ -160,7 +252,7 @@ export default function BookingForm({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [values.vinNumber]);
+  }, [draftReady, values.vinNumber]);
   const hiddenStep = (name) => stepped && fieldSteps[name] !== step;
   const focusField = (selector) =>
     setTimeout(() => formRef.current?.querySelector(selector)?.focus(), 0);
@@ -219,6 +311,11 @@ export default function BookingForm({
     const { vinNumber, plateNumber, ...payload } = values;
     payload.vehicle = vehicleComplete ? vehicleText : '';
     payload.location = values.location.trim() ? locationText : '';
+    // Urgent requests are handled as soon as possible, without a calendar time.
+    if (isUrgent) {
+      payload.preferredDate = '';
+      payload.preferredWindow = '';
+    }
     // Include identifiers through the existing message field without changing
     // the working email client, endpoint, or sender configuration.
     return {
@@ -254,6 +351,11 @@ export default function BookingForm({
         }).format(new Date())
     )
       nextErrors.preferredDate = 'Choose today or a future date.';
+    if (
+      payload.preferredWindow &&
+      (slots.taken[payload.preferredDate] || []).includes(payload.preferredWindow)
+    )
+      nextErrors.preferredWindow = c.slotTaken;
     return nextErrors;
   }
   function firstStepWithError(fieldErrors) {
@@ -307,7 +409,16 @@ export default function BookingForm({
       const result = await submitContactRequest(payload);
       setCopySent(result.copySent);
       setStatus('submitted');
+      try {
+        sessionStorage.removeItem(DRAFT_KEY);
+      } catch {
+        // Nothing to clear.
+      }
     } catch (error) {
+      if (error.code === 'slot_taken') {
+        setValues((v) => ({ ...v, preferredWindow: '' }));
+        setSlotsVersion((n) => n + 1);
+      }
       setErrors(error.fieldErrors || {});
       if (stepped) setStep(firstStepWithError(error.fieldErrors || {}));
       setRequestError(error.message || c.error);
@@ -716,7 +827,48 @@ export default function BookingForm({
           {field('fullName', 'text', true)}
           {field('phone', 'tel', true)}
           {field('email', 'email', true)}
-          {field('preferredDate', 'date', false, c.dateHint)}
+          <div
+            className="form-field field-wide appt-field"
+            hidden={hiddenStep('preferredWindow')}
+          >
+            <p className="appt-label" id={`${formId}-slot-label`}>
+              {c.labels.preferredWindow}
+              {needsSlot ? (
+                <span aria-hidden="true"> *</span>
+              ) : (
+                !isUrgent && <span className="appt-optional"> (optional)</span>
+              )}
+            </p>
+            {isUrgent ? (
+              <p className="appt-urgent">{c.urgentNote}</p>
+            ) : (
+              <>
+                <small id={`${formId}-slot-hint`}>{c.scheduleHint}</small>
+                <AppointmentPicker
+                  id={`${formId}-slot`}
+                  date={values.preferredDate}
+                  window={values.preferredWindow}
+                  taken={slots.taken}
+                  status={slots.state}
+                  required={needsSlot}
+                  invalid={Boolean(errors.preferredWindow || errors.preferredDate)}
+                  describedBy={[
+                    `${formId}-slot-label`,
+                    `${formId}-slot-hint`,
+                    (errors.preferredWindow || errors.preferredDate) && `${formId}-slot-error`,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  onChange={chooseSlot}
+                />
+              </>
+            )}
+            {!isUrgent && (errors.preferredWindow || errors.preferredDate) && (
+              <small className="field-error" id={`${formId}-slot-error`} role="alert">
+                {errors.preferredWindow || errors.preferredDate}
+              </small>
+            )}
+          </div>
           <div className="form-field field-wide" hidden={hiddenStep('message')}>
             <label htmlFor={`${formId}-message`}>{c.labels.message}</label>
             <textarea

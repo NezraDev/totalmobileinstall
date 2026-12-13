@@ -1,5 +1,6 @@
 import { business } from '../src/content/business.js';
 import { requestTypes } from '../src/integrations/contactValidation.js';
+import { windowText } from '../src/content/schedule.js';
 
 export const TEAM_REPLY_TO = 'quotes@totalmobileglass.com';
 const SITE_ORIGIN = 'https://totalmobileinstall.com';
@@ -51,6 +52,13 @@ function formatDate(value) {
   }).format(new Date(`${value}T12:00:00Z`));
 }
 
+/** "Tuesday, December 15, 2026, Morning (7–10 AM)" when a window was chosen. */
+function formatPreferred(values) {
+  const date = formatDate(values.preferredDate);
+  const window = values.preferredDate && windowText(values.preferredWindow);
+  return window ? `${date}, ${window}` : date;
+}
+
 function formatReceived(time) {
   return new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium',
@@ -80,7 +88,7 @@ ${rows.map((row, index) => detailRow(row, index === rows.length - 1)).join('\n')
 </td></tr>`;
 
 export function buildRequestEmail({ values, service, receivedAt }) {
-  const preferredDate = formatDate(values.preferredDate);
+  const preferredDate = formatPreferred(values);
   const message = values.message || 'None provided';
   const phoneHref = `tel:${values.phone.replace(/[^\d+]/g, '')}`;
   const emailHref = `mailto:${encodeURIComponent(values.email).replace(/%40/g, '@')}`;
@@ -180,7 +188,7 @@ ${escapeHtml(business.address)}<br>
 // Free-text messages stay out so the form cannot relay custom messages to other people's inboxes.
 export function buildCustomerCopyEmail({ values, service, actionLinks }) {
   const firstName = values.fullName.split(/\s+/)[0];
-  const preferredDate = formatDate(values.preferredDate);
+  const preferredDate = formatPreferred(values);
   const requestType = requestTypes[values.requestType];
   const urgentLink = actionLinks.urgent;
   const quotationLink = actionLinks.quotation;

@@ -56,13 +56,24 @@ $$;
 revoke execute on function hit_rate(text, int) from public, anon, authenticated;
 grant execute on function hit_rate(text, int) to service_role;
 
+-- ---------------------------------------------------------------------------
+-- Appointment time windows (src/content/schedule.js): morning, midday, afternoon.
+-- A request holds its window while it is new, contacted or booked. Closed or
+-- spam frees it. The unique index allows one held request per date and window,
+-- so two customers can never take the same window, even at the same moment.
+alter table requests add column if not exists preferred_window text
+  check (preferred_window in ('morning', 'midday', 'afternoon'));
+create unique index if not exists requests_window_held_idx
+  on requests (preferred_date, preferred_window)
+  where preferred_window is not null and status in ('new', 'contacted', 'booked');
+
 -- Some new projects don't grant table access automatically. Server role only.
 grant select, insert, update, delete on requests, rate_hits to service_role;
 revoke all on requests, rate_hits from anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Admin accounts (invite only). The superadmin row is created automatically on
--- first sign-in from SUPERADMIN_EMAIL + ADMIN_PASSWORD_HASH.
+-- first sign-in from SUPERADMIN_EMAIL + ADMIN_PASSWORD.
 -- Permissions: requests.view, requests.edit, requests.delete, team.manage
 
 create table if not exists admin_users (

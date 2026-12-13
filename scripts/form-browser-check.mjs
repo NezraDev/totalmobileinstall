@@ -4,6 +4,13 @@
 // year/make/model dropdowns, the typed fallback, and the submitted payload.
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { addDays, centralNow, dateOpen } from '../src/content/schedule.js';
+
+let day = addDays(centralNow().date, 2);
+while (!dateOpen(day)) day = addDays(day, 1);
+let fullDay = addDays(day, 1);
+while (!dateOpen(fullDay)) fullDay = addDays(fullDay, 1);
+const taken = { [day]: ['morning'], [fullDay]: ['morning', 'midday', 'afternoon'] };
 
 process.env.VITE_CONTACT_ENDPOINT = 'http://localhost:3999/api/contact';
 const { createServer } = await import('vite');
@@ -31,6 +38,7 @@ try {
         })
       : route.fulfill({ status: 404, json: { error: 'unknown' } }),
   );
+  await page.route('**/api/availability**', (route) => route.fulfill({ json: { taken, live: true } }));
   await page.route('**/api/contact', (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204 });
     sent.push(JSON.parse(route.request().postData()));
@@ -46,11 +54,11 @@ try {
   const area = form.getByLabel('City or neighborhood');
   assert.ok((await area.locator('optgroup').count()) >= 7, 'Areas are grouped by parish');
   assert.equal(await area.locator('option', { hasText: 'Mid-City, New Orleans' }).count(), 1);
-  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
   assert.match(await form.innerText(), /Choose your city or neighborhood/);
   await area.selectOption('Metairie');
   await form.getByLabel('Street address or ZIP code').fill('123 Veterans Blvd');
-  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
 
   // Step 2: a VIN fills year, make and model.
   await form.getByLabel('VIN Number').fill('1hgcv1f34ma000000');
@@ -61,13 +69,41 @@ try {
   assert.equal(await form.locator('select[name="vehicleMake"]').inputValue(), 'Honda');
   await page.waitForFunction(() => document.querySelector('select[name="vehicleModel"]')?.value === 'Accord');
   await form.getByLabel('Plate No.').fill('ABC123');
-  await form.getByRole('button', { name: 'Next' }).click();
+
+  // Appointment calendar: held windows are disabled, a fully held day can't be picked.
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  assert.match(await form.innerText(), /Choose a day and time window/);
+  const showMonth = async (d) => {
+    while (!(await form.locator(`[data-day="${d}"]`).count())) await form.getByRole('button', { name: 'Next month' }).click();
+  };
+  await showMonth(fullDay);
+  assert.equal(await form.locator(`[data-day="${fullDay}"]`).getAttribute('aria-disabled'), 'true');
+  assert.match(await form.locator(`[data-day="${fullDay}"]`).getAttribute('aria-label'), /fully booked/);
+  await showMonth(day);
+  await form.locator(`[data-day="${day}"]`).click();
+  assert.equal(await form.locator('input[type=radio][value="morning"]').isDisabled(), true, 'Held window is disabled');
+  await form.locator('input[type=radio][value="midday"]').check();
+  assert.match(await form.innerText(), /Requested: .*midday \(10 AM–1 PM\)/i);
+
+  // A refresh keeps everything, including the step, VIN result and chosen time.
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('text=Step 2 of 4');
+  assert.equal(await form.getByLabel('VIN Number').inputValue(), '1HGCV1F34MA000000');
+  assert.equal(await form.getByLabel('Plate No.').inputValue(), 'ABC123');
+  await page.waitForFunction(() => document.querySelector('select[name="vehicleModel"]')?.value === 'Accord');
+  assert.match(await form.innerText(), /driver-assist cameras/);
+  assert.equal(await form.locator('input[type=radio][value="midday"]').isChecked(), true);
+  await form.getByRole('button', { name: 'Back' }).click();
+  assert.equal(await form.getByLabel('City or neighborhood').inputValue(), 'Metairie');
+  assert.equal(await form.getByLabel('Street address or ZIP code').inputValue(), '123 Veterans Blvd');
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
 
   // Step 3 and 4.
   await form.getByLabel('Full name').fill('Test Customer');
   await form.getByLabel('Phone').fill('5045550100');
   await form.getByLabel('Email address').fill('customer@example.test');
-  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
   await form.getByRole('button', { name: /Send service request/ }).click();
   await page.waitForSelector('text=Your request was accepted.');
   assert.equal(sent.length, 1);
@@ -75,19 +111,22 @@ try {
   assert.equal(sent[0].location, '123 Veterans Blvd, Metairie');
   assert.match(sent[0].message, /VIN Number: 1HGCV1F34MA000000/);
   assert.match(sent[0].message, /Camera features from VIN: Lane departure warning/);
+  assert.equal(sent[0].preferredDate, day);
+  assert.equal(sent[0].preferredWindow, 'midday');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('tmi-request-draft')), null, 'Draft cleared after sending');
   for (const key of ['vehicleYear', 'vehicleMake', 'vehicleModel', 'vehicleOther', 'area'])
     assert.equal(key in sent[0], false, `${key} stays in the browser`);
 
   // Without a VIN: dropdowns, then "not listed" and a failed list fall back to typing.
   await page.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
   await form.getByLabel('Service needed').selectOption('windshield-repair');
-  await form.locator('input[name="requestType"][value="quotation"]').check();
+  await form.locator('input[name="requestType"][value="urgent"]').check();
   await form.getByLabel('City or neighborhood').selectOption('Other place within 40 miles');
   await form.getByLabel('Street address or ZIP code').fill('70301');
-  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
   await form.getByLabel('VIN Number').fill('JTDBR32E720000000');
   await form.getByLabel('Plate No.').fill('XYZ9');
-  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
   assert.match(await form.innerText(), /Choose your vehicle year, make, and model/);
   await form.getByLabel('Year').selectOption('2019');
   await form.locator('select[name="vehicleMake"]').selectOption('Toyota');
@@ -98,16 +137,19 @@ try {
   await form.locator('select[name="vehicleMake"]').selectOption('Honda');
   await page.waitForSelector('text=The model list is unavailable right now');
   await form.locator('input[name="vehicleOther"]').fill('Accord Sport');
-  await form.getByRole('button', { name: 'Next' }).click();
+  assert.equal(await form.locator('.appt').count(), 0, 'Urgent requests skip the calendar');
+  assert.match(await form.innerText(), /We’ll call you as soon as possible/);
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
   await form.getByLabel('Full name').fill('Second Customer');
   await form.getByLabel('Phone').fill('5045550101');
   await form.getByLabel('Email address').fill('second@example.test');
-  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
   await form.getByRole('button', { name: /Send service request/ }).click();
   await page.waitForSelector('text=Your request was accepted.');
   assert.equal(sent[1].vehicle, '2019 Honda Accord Sport');
   assert.equal(sent[1].location, '70301', 'Other area sends only the address');
   assert.doesNotMatch(sent[1].message, /Camera features/);
+  assert.equal(sent[1].preferredWindow, '');
 
   // "Other / not listed" make.
   await page.goto(`${base}/contact`, { waitUntil: 'networkidle' });
@@ -121,4 +163,4 @@ try {
   await browser.close();
   await vite.close();
 }
-console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks and submitted payload.');
+console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, draft kept on refresh and submitted payload.');

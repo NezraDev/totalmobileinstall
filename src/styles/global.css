@@ -1084,6 +1084,289 @@ main:focus {
 .form-field .vin-status-failed {
   color: #8a5300;
 }
+/* Appointment picker (src/components/ui/AppointmentPicker.jsx), hand-built. */
+.appt-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: #313d58;
+  margin: 0 0 2px;
+  line-height: 1.6;
+}
+.appt-label > span[aria-hidden],
+.appt-windows legend > span[aria-hidden] {
+  color: var(--red);
+}
+.appt-optional {
+  font-weight: 500;
+  color: var(--muted);
+}
+.appt-field > small:first-of-type {
+  margin: 0 0 12px;
+}
+.appt-urgent {
+  margin: 6px 0 0;
+  padding: 12px 14px;
+  border-left: 3px solid var(--red);
+  background: #fff5f5;
+  color: var(--ink);
+  font-size: 14px;
+}
+.appt {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.appt-calendar,
+.form-field .appt-windows {
+  border: 1px solid #c3cbdc;
+  border-radius: 3px;
+  background: white;
+  padding: 14px;
+  margin: 0;
+  min-width: 0;
+}
+.form-field .appt-windows[aria-invalid='true'] {
+  border-color: var(--red);
+}
+.appt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.appt-month {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.appt-nav {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #dbe1ec;
+  border-radius: 3px;
+  background: white;
+  color: var(--blue);
+  cursor: pointer;
+}
+.appt-nav:hover:not(:disabled) {
+  border-color: var(--royal);
+}
+.appt-nav:disabled {
+  color: #b5bccb;
+  cursor: default;
+}
+.appt-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.appt-grid th {
+  padding: 4px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: center;
+}
+.appt-grid td {
+  padding: 2px;
+  text-align: center;
+}
+.appt-day {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  max-height: 44px;
+  min-height: 36px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: #f3f6fd;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+.appt-day:hover:not([aria-disabled='true']) {
+  border-color: var(--royal);
+  background: white;
+}
+.appt-day[aria-disabled='true'] {
+  background: transparent;
+  color: #a3aabb;
+  cursor: default;
+}
+.appt-day.is-full {
+  text-decoration: line-through;
+}
+.appt-day.is-today {
+  box-shadow: inset 0 -2px 0 var(--red);
+}
+.appt-day.is-selected {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: white;
+}
+.appt-day:focus-visible,
+.appt-nav:focus-visible,
+.appt-clear:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 3px #011bca40;
+}
+.appt-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #16a058;
+}
+.appt-day .appt-dot {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+}
+.appt-day.is-selected .appt-dot {
+  background: white;
+}
+.appt-legend {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.appt-legend .appt-dot {
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.form-field .appt-windows legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.form-field .appt-windows legend > span {
+  color: var(--red);
+}
+.appt-window-list {
+  clear: both;
+  display: grid;
+  gap: 8px;
+}
+.form-field .appt-window {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas: 'radio name flag' 'radio time flag';
+  align-items: center;
+  column-gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #c3cbdc;
+  border-radius: 3px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
+}
+.form-field .appt-window input {
+  grid-area: radio;
+  display: block;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  accent-color: var(--blue);
+}
+.form-field .appt-window {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: 1.4;
+}
+.form-field .appt-window-name {
+  grid-area: name;
+  font-weight: 700;
+  color: var(--ink);
+  font-size: 15px;
+}
+.form-field .appt-window-time {
+  grid-area: time;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.form-field .appt-window-flag {
+  grid-area: flag;
+  font-size: 12px;
+  font-weight: 700;
+  color: #8a5300;
+}
+.form-field .appt-window:hover:not(.is-off) {
+  border-color: var(--royal);
+}
+.form-field .appt-window:has(input:focus-visible) {
+  box-shadow: 0 0 0 3px #011bca40;
+}
+.form-field .appt-window.is-selected {
+  border-color: var(--blue);
+  background: #f1f4ff;
+}
+.form-field .appt-window.is-off {
+  cursor: default;
+  background: #f6f7fa;
+}
+.form-field .appt-window.is-off .appt-window-name,
+.form-field .appt-window.is-off .appt-window-time {
+  color: #a3aabb;
+}
+.appt-note {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #8a5300;
+}
+.appt-summary {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--ink);
+  line-height: 1.6;
+}
+.appt-clear {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--royal);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+@media (max-width: 720px) {
+  .appt {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .appt-day,
+  .form-field .appt-window {
+    transition: none;
+  }
+}
 .form-field .vin-camera {
   display: block;
   margin-top: 4px;

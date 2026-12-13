@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { HOLDING_STATUSES } from '../src/content/schedule.js';
 
 /**
  * Tiny Supabase (PostgREST) client for server code only. Uses the service role key,
@@ -35,7 +36,12 @@ export function createDb(env = process.env, request = fetch) {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    if (!response.ok) throw new Error(`Supabase status ${response.status}`);
+    if (!response.ok) {
+      const error = new Error(`Supabase status ${response.status}`);
+      // 409 = a unique rule refused the row (for example a time window already held).
+      error.status = response.status;
+      throw error;
+    }
     const text = await response.text();
     return {
       data: text ? JSON.parse(text) : null,
@@ -95,12 +101,28 @@ export function createDb(env = process.env, request = fetch) {
           vehicle: values.vehicle,
           location: values.location,
           preferred_date: values.preferredDate || null,
+          preferred_window: values.preferredWindow || null,
           message: values.message || null,
         },
       });
       const id = data?.[0]?.id;
       if (typeof id !== 'string') throw new Error('Supabase returned no id');
       return id;
+    },
+
+    /** Requests holding a time window between two dates (inclusive), oldest first. */
+    async listAppointments({ from, to, columns = '*' }) {
+      const { data } = await call('requests', {
+        query: {
+          select: columns,
+          and: `(preferred_date.gte.${from},preferred_date.lte.${to})`,
+          preferred_window: 'not.is.null',
+          status: `in.(${HOLDING_STATUSES.join(',')})`,
+          order: 'preferred_date.asc,preferred_window.asc',
+          limit: '1000',
+        },
+      });
+      return data || [];
     },
 
     async updateRequest(id, patch) {

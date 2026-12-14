@@ -46,7 +46,7 @@ export default function Home() {
               <div className="hero-actions">
                 <Link
                   className="button button-white"
-                  to="/book-service"
+                  to="/instant-quote"
                 >
                   {d.hero.primary}
                   <ArrowUpRight size={19} />
@@ -288,7 +288,7 @@ export default function Home() {
             </div>
             <LocationMap />
           </div>
-          <BookingForm compact />
+          <BookingForm compact stepped />
         </div>
       </section>
       <CTA />

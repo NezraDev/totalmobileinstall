@@ -16,8 +16,10 @@ export const ui = {
   skip: 'Skip to content',
   menu: 'Open navigation',
   closeMenu: 'Close navigation',
-  call: 'Call',
-  book: 'Book Service',
+  // The two main actions across the site.
+  quote: 'Instant Quote',
+  callTeam: 'Call Our Team',
+  quoteHref: '/instant-quote',
   learnMore: 'Explore service',
   notAvailable: 'Not available as of now',
   allServices: 'View all services',

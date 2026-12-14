@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Camera,
+  ChevronDown,
   Phone,
   CheckCircle2,
   LoaderCircle,
@@ -31,6 +32,7 @@ import {
   requestTypes,
 } from '../../integrations/contactValidation';
 import { decodeVin, fetchModels } from '../../integrations/vehicleClient';
+import { saveLead } from '../../integrations/leadClient';
 import { fetchAvailability } from '../../integrations/scheduleClient';
 import { DEFAULT_SCHEDULE, findWindow } from '../../content/schedule';
 import AppointmentPicker from '../ui/AppointmentPicker';
@@ -52,6 +54,7 @@ const DRAFT_KEY = 'tmi-request-draft';
 const DRAFT_MS = 12 * 60 * 60 * 1000;
 // Photos are kept separately, and only rewritten when they change.
 const PHOTO_DRAFT_KEY = 'tmi-request-photos';
+const LEAD_KEY = 'tmi-request-lead';
 // Cities and neighborhoods from the 57-place service area, grouped by parish.
 const areaGroups = business.serviceAreas.map((parish) => ({
   name: parish.name,
@@ -61,31 +64,42 @@ const areaGroups = business.serviceAreas.map((parish) => ({
   ],
 }));
 
+// One topic per screen: damage, contact, vehicle, then the day and time.
 const fieldSteps = {
   serviceId: 1,
+  // Glass services: where the damage is, picked on big picture cards.
+  damagedParts: 1,
+  damageType: 1,
+  damageSize: 1,
   requestType: 1,
-  area: 1,
-  location: 1,
-  vinNumber: 2,
-  vehicleYear: 2,
-  vehicleMake: 2,
-  vehicleModel: 2,
-  vehicleOther: 2,
-  vehicle: 2,
-  plateNumber: 2,
-  damagedParts: 2,
-  damageType: 2,
-  damageSize: 2,
-  preferredDate: 2,
-  preferredWindow: 2,
-  fullName: 3,
-  phone: 3,
-  email: 3,
+  fullName: 2,
+  phone: 2,
+  email: 2,
+  area: 2,
+  location: 2,
+  vehicleYear: 3,
+  vehicleMake: 3,
+  vehicleModel: 3,
+  vehicleOther: 3,
+  vehicle: 3,
+  // Optional extras, tucked under "Add details" on the vehicle step.
+  vinNumber: 3,
+  plateNumber: 3,
   heardFrom: 3,
   heardFromDetail: 3,
-  message: 4,
-  photos: 4,
+  message: 3,
+  photos: 3,
+  // No calendar here: the time is picked from the quote email.
+  preferredDate: 3,
+  preferredWindow: 3,
 };
+const EXTRAS = [
+  'plateNumber',
+  'heardFrom',
+  'heardFromDetail',
+  'message',
+  'photos',
+];
 const lastStep = c.stepLabels.length;
 
 export default function BookingForm({
@@ -109,9 +123,9 @@ export default function BookingForm({
     phone: '',
     email: '',
     serviceId: selectedInitialService?.id || '',
-    requestType: ['appointment', 'quotation', 'urgent'].includes(initialType)
-      ? initialType
-      : '',
+    // The form asks for a quote. The day and time are booked later, from the
+    // quote email, once the customer and the owner agree on the price.
+    requestType: 'quotation',
     vehicle: '',
     vehicleYear: '',
     vehicleMake: '',
@@ -134,6 +148,15 @@ export default function BookingForm({
   const [errors, setErrors] = useState({}),
     [status, setStatus] = useState('idle');
   const [requestError, setRequestError] = useState('');
+  // The "Didn't finish" lead saved after the contact step: { id, key }.
+  const leadRef = useRef(null);
+  // Optional extras stay folded away until the customer opens them.
+  const [showExtras, setShowExtras] = useState(false);
+  // ...or until one of them needs fixing.
+  useEffect(() => {
+    if (Object.keys(errors).some((k) => EXTRAS.includes(k)))
+      setShowExtras(true);
+  }, [errors]);
   const [copySent, setCopySent] = useState(false);
   // Damage photos, already shrunk in the browser: { id, dataUrl, bytes }.
   const [photos, setPhotos] = useState([]);
@@ -167,6 +190,8 @@ export default function BookingForm({
   useEffect(() => {
     try {
       const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+      const keptLead = JSON.parse(sessionStorage.getItem(LEAD_KEY) || 'null');
+      if (keptLead?.id && keptLead?.key) leadRef.current = keptLead;
       if (draft?.values && Date.now() - draft.savedAt < DRAFT_MS) {
         const keep = Object.fromEntries(
           Object.entries(draft.values).filter(
@@ -181,10 +206,11 @@ export default function BookingForm({
             ? { serviceId: selectedInitialService?.id || '' }
             : {}),
           ...(initialLocation ? { location: initialLocation } : {}),
-          ...(['appointment', 'quotation', 'urgent'].includes(initialType)
-            ? { requestType: initialType }
-            : {}),
+          requestType: 'quotation',
         }));
+        // Reopen the extras if the kept draft has something in them.
+        if (['plateNumber', 'message', 'heardFrom'].some((k) => keep[k]))
+          setShowExtras(true);
         if (draft.vinCheck?.state === 'found' && keep.vinNumber) {
           lastVinRef.current = keep.vinNumber;
           setVinCheck(draft.vinCheck);
@@ -400,7 +426,8 @@ export default function BookingForm({
   }, [draftReady, values.vinNumber]);
   const hiddenStep = (name) =>
     (stepped && fieldSteps[name] !== step) ||
-    (isEstimate && name !== 'serviceId' && name !== 'requestType');
+    (isEstimate && name !== 'serviceId' && name !== 'requestType') ||
+    (EXTRAS.includes(name) && !showExtras);
   const focusField = (selector) =>
     setTimeout(() => formRef.current?.querySelector(selector)?.focus(), 0);
   const configured = isContactConfigured();
@@ -448,7 +475,7 @@ export default function BookingForm({
       : '';
   const messageMaxLength = 3000;
   const buildPayload = () => {
-    const payload = { ...values };
+    const payload = { ...values, lead: leadRef.current };
     payload.vinNumber = values.vinNumber.trim();
     payload.plateNumber = values.plateNumber.trim();
     payload.cameraFeatures = cameraFeatures;
@@ -477,12 +504,11 @@ export default function BookingForm({
           ? 'Choose the year and make, and type your model.'
           : 'Choose your vehicle year, make, and model.';
     if (!values.area) nextErrors.area = 'Choose your city or neighborhood.';
+    // Glass jobs: where the damage is comes first (the instant quote asks Omega instead).
+    if (isGlass && !isEstimate && !values.damagedParts)
+      nextErrors.damagedParts = 'Choose where your damaged glass is.';
     if (!values.location.trim())
       nextErrors.location = 'Enter the street address or ZIP code.';
-    if (!values.vinNumber.trim())
-      nextErrors.vinNumber = 'Enter your vehicle VIN number.';
-    if (!values.plateNumber.trim())
-      nextErrors.plateNumber = 'Enter your vehicle plate number.';
     if (
       payload.preferredDate &&
       payload.preferredDate <
@@ -524,6 +550,16 @@ export default function BookingForm({
     }
     setErrors({});
     setStatus('idle');
+    // Contact step done: save a lead so the team can call back if they leave now.
+    if (stepped && fieldSteps.phone === step)
+      saveLead(values, leadRef.current).then((lead) => {
+        leadRef.current = lead;
+        try {
+          if (lead) sessionStorage.setItem(LEAD_KEY, JSON.stringify(lead));
+        } catch {
+          // Storage off: the lead still works for this visit.
+        }
+      });
     setStep(step + 1);
     focusField('.form-field:not([hidden]) :is(input, select, textarea)');
   }
@@ -565,6 +601,8 @@ export default function BookingForm({
       setStatus('submitted');
       try {
         sessionStorage.removeItem(DRAFT_KEY);
+        sessionStorage.removeItem(LEAD_KEY);
+        leadRef.current = null;
         sessionStorage.removeItem(PHOTO_DRAFT_KEY);
         setPhotos([]);
       } catch {
@@ -756,16 +794,18 @@ export default function BookingForm({
                   aria-current={index + 1 === step ? 'step' : undefined}
                 >
                   <b>{index + 1}</b>
-                  {label}
+                  {index === 0 && !isGlass ? c.serviceStepLabel : label}
                 </li>
               ))}
             </ol>
             <p className="form-step-status" aria-live="polite">
               {c.stepStatus(step, lastStep)}
             </p>
+            <h3 className="form-step-title">
+              {step === 1 && isGlass ? c.damageTitle : c.stepTitles[step - 1]}
+            </h3>
           </>
         )}
-        <p className="required-note">{c.required}</p>
         <div className="form-grid">
           <div
             className="form-field field-wide"
@@ -814,44 +854,36 @@ export default function BookingForm({
               </small>
             )}
           </div>
-          <fieldset
-            className="form-field field-wide request-type"
-            hidden={hiddenStep('requestType')}
-            aria-describedby={
-              errors.requestType ? `${formId}-requestType-error` : undefined
-            }
-          >
-            <legend>
-              {c.labels.requestType} <span aria-hidden="true">*</span>
-            </legend>
-            {isEstimate && (
-              <p className="appt-urgent appt-quote estimate-hint">
-                {c.estimateHint}
+          {isGlass && (
+            <div
+              className="form-field field-wide dmg-field"
+              hidden={hiddenStep('damagedParts')}
+            >
+              <p className="photo-label" id={`${formId}-damage-label`}>
+                {c.labels.damagedParts}
+                {!isEstimate && <span> *</span>}
               </p>
-            )}
-            {/* Most common first; the instant estimate leaves the form, so it's last. */}
-            {['appointment', 'urgent', 'quotation', 'estimate']
-              .map((id) => [id, c.typeLabels[id] || requestTypes[id]])
-              .map(([id, label]) => (
-                <label key={id}>
-                  <input
-                    type="radio"
-                    name="requestType"
-                    value={id}
-                    checked={values.requestType === id}
-                    onChange={update}
-                    required
-                    aria-invalid={Boolean(errors.requestType)}
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
-            {errors.requestType && (
-              <small className="field-error" id={`${formId}-requestType-error`}>
-                {errors.requestType}
-              </small>
-            )}
-          </fieldset>
+              <DamagePicker
+                id={`${formId}-damage`}
+                parts={values.damagedParts}
+                type={values.damageType}
+                size={values.damageSize}
+                invalid={Boolean(errors.damagedParts)}
+                onChange={(patch) => setValues((v) => ({ ...v, ...patch }))}
+              />
+              {(errors.damagedParts ||
+                errors.damageType ||
+                errors.damageSize) && (
+                <small className="field-error" role="alert">
+                  {errors.damagedParts ||
+                    errors.damageType ||
+                    errors.damageSize}
+                </small>
+              )}
+            </div>
+          )}
+          {field('fullName', 'text', true)}
+          {field('phone', 'tel', true)}
           {selectField(
             'area',
             <>
@@ -876,19 +908,19 @@ export default function BookingForm({
               ? 'Map pin coordinates are included. Add the street address or ZIP code to help us confirm your visit.'
               : c.locationHint,
           )}
+          {/* VIN first: it fills year, make and model by itself. */}
           <div
-            className="form-field field-wide"
+            className="form-field field-wide vin-top"
             hidden={hiddenStep('vinNumber')}
           >
             <label htmlFor={`${formId}-vinNumber`}>
-              {c.labels.vinNumber}
-              <span aria-hidden="true"> *</span>
+              {c.vinTopLabel}
+              <span className="label-optional"> (optional)</span>
             </label>
             <input
               id={`${formId}-vinNumber`}
               name="vinNumber"
               type="text"
-              required
               autoComplete="off"
               autoCapitalize="characters"
               spellCheck="false"
@@ -915,6 +947,9 @@ export default function BookingForm({
               </small>
             )}
           </div>
+          {stepped && step === fieldSteps.vinNumber && (
+            <p className="vin-or">{c.vinOr}</p>
+          )}
           {selectField(
             'vehicleYear',
             years.map((year) => (
@@ -1007,111 +1042,9 @@ export default function BookingForm({
               )}
             </div>
           )}
-          {field('plateNumber', 'text', true, c.plateHint)}
-          {isGlass && (
-            <div
-              className="form-field field-wide dmg-field"
-              hidden={hiddenStep('damagedParts')}
-            >
-              <p className="photo-label" id={`${formId}-damage-label`}>
-                {c.labels.damagedParts}
-                <span className="label-optional"> (optional)</span>
-              </p>
-              <DamagePicker
-                id={`${formId}-damage`}
-                parts={values.damagedParts}
-                type={values.damageType}
-                size={values.damageSize}
-                onChange={(patch) => setValues((v) => ({ ...v, ...patch }))}
-              />
-              {(errors.damagedParts ||
-                errors.damageType ||
-                errors.damageSize) && (
-                <small className="field-error" role="alert">
-                  {errors.damagedParts ||
-                    errors.damageType ||
-                    errors.damageSize}
-                </small>
-              )}
-            </div>
-          )}
-          {field('fullName', 'text', true)}
-          {field('phone', 'tel', true)}
-          {field('email', 'email', true)}
-          <div className="form-field" hidden={hiddenStep('heardFrom')}>
-            <label htmlFor={`${formId}-heardFrom`}>
-              {c.labels.heardFrom}
-              <span className="label-optional"> (optional)</span>
-            </label>
-            <select
-              id={`${formId}-heardFrom`}
-              name="heardFrom"
-              value={values.heardFrom}
-              onChange={update}
-              aria-invalid={Boolean(errors.heardFrom)}
-              aria-describedby={
-                errors.heardFrom ? `${formId}-heardFrom-error` : undefined
-              }
-            >
-              <option value="">{c.heardFromPlaceholder}</option>
-              {Object.entries(heardFromOptions).map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            {errors.heardFrom && (
-              <small className="field-error" id={`${formId}-heardFrom-error`}>
-                {errors.heardFrom}
-              </small>
-            )}
-          </div>
-          {heardFromNeedsDetail(values.heardFrom) && (
-            <div className="form-field" hidden={hiddenStep('heardFromDetail')}>
-              <label htmlFor={`${formId}-heardFromDetail`}>
-                {values.heardFrom === 'other'
-                  ? c.labels.heardFromOther
-                  : c.labels.heardFromReferral}
-                {values.heardFrom === 'other' ? (
-                  <span aria-hidden="true"> *</span>
-                ) : (
-                  <span className="label-optional"> (optional)</span>
-                )}
-              </label>
-              <input
-                id={`${formId}-heardFromDetail`}
-                name="heardFromDetail"
-                type="text"
-                required={values.heardFrom === 'other'}
-                autoComplete="off"
-                maxLength={120}
-                placeholder={
-                  values.heardFrom === 'other'
-                    ? c.heardFromOtherPlaceholder
-                    : c.heardFromReferralPlaceholder
-                }
-                value={values.heardFromDetail}
-                onChange={update}
-                aria-invalid={Boolean(errors.heardFromDetail)}
-                aria-describedby={
-                  errors.heardFromDetail
-                    ? `${formId}-heardFromDetail-error`
-                    : undefined
-                }
-              />
-              {errors.heardFromDetail && (
-                <small
-                  className="field-error"
-                  id={`${formId}-heardFromDetail-error`}
-                >
-                  {errors.heardFromDetail}
-                </small>
-              )}
-            </div>
-          )}
           <div
             className="form-field field-wide appt-field"
-            hidden={hiddenStep('preferredWindow')}
+            hidden={isQuotation || hiddenStep('preferredWindow')}
           >
             <p className="appt-label" id={`${formId}-slot-label`}>
               {c.labels.preferredWindow}
@@ -1167,6 +1100,42 @@ export default function BookingForm({
                 </small>
               )}
           </div>
+          <div
+            className="form-field field-wide form-alt"
+            hidden={hiddenStep('vinNumber')}
+          >
+            {/* Quiet links: Send stays the one red button on this screen. */}
+            <p className="form-alt-title">
+              {c.altTitle} <Link to="/instant-quote">{c.altQuote}</Link>
+              {' · '}
+              <a href={business.phoneHref}>
+                <Phone size={14} aria-hidden="true" />
+                {c.callLine}
+              </a>
+            </p>
+          </div>
+          {field('email', 'email', true)}
+          {!isEstimate && (
+            <div
+              className="form-field field-wide extras-toggle"
+              hidden={stepped && step !== fieldSteps.vinNumber}
+            >
+              <button
+                type="button"
+                className="extras-button"
+                aria-expanded={showExtras}
+                aria-controls={`${formId}-extras-note`}
+                onClick={() => setShowExtras((v) => !v)}
+              >
+                <span>
+                  <strong>{c.extrasTitle}</strong>
+                  <small id={`${formId}-extras-note`}>{c.extrasHint}</small>
+                </span>
+                <ChevronDown size={20} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          {field('plateNumber', 'text', false, c.plateHint)}
           <div className="form-field field-wide" hidden={hiddenStep('message')}>
             <label htmlFor={`${formId}-message`}>{c.labels.message}</label>
             <textarea
@@ -1190,7 +1159,7 @@ export default function BookingForm({
           {estimate && (
             <div
               className="form-field field-wide estimate-box"
-              hidden={hiddenStep('photos')}
+              hidden={stepped && step !== lastStep}
               aria-live="polite"
             >
               <p className="estimate-title">
@@ -1284,6 +1253,77 @@ export default function BookingForm({
               </small>
             )}
           </div>
+          <div className="form-field" hidden={hiddenStep('heardFrom')}>
+            <label htmlFor={`${formId}-heardFrom`}>
+              {c.labels.heardFrom}
+              <span className="label-optional"> (optional)</span>
+            </label>
+            <select
+              id={`${formId}-heardFrom`}
+              name="heardFrom"
+              value={values.heardFrom}
+              onChange={update}
+              aria-invalid={Boolean(errors.heardFrom)}
+              aria-describedby={
+                errors.heardFrom ? `${formId}-heardFrom-error` : undefined
+              }
+            >
+              <option value="">{c.heardFromPlaceholder}</option>
+              {Object.entries(heardFromOptions).map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            {errors.heardFrom && (
+              <small className="field-error" id={`${formId}-heardFrom-error`}>
+                {errors.heardFrom}
+              </small>
+            )}
+          </div>
+          {heardFromNeedsDetail(values.heardFrom) && (
+            <div className="form-field" hidden={hiddenStep('heardFromDetail')}>
+              <label htmlFor={`${formId}-heardFromDetail`}>
+                {values.heardFrom === 'other'
+                  ? c.labels.heardFromOther
+                  : c.labels.heardFromReferral}
+                {values.heardFrom === 'other' ? (
+                  <span aria-hidden="true"> *</span>
+                ) : (
+                  <span className="label-optional"> (optional)</span>
+                )}
+              </label>
+              <input
+                id={`${formId}-heardFromDetail`}
+                name="heardFromDetail"
+                type="text"
+                required={values.heardFrom === 'other'}
+                autoComplete="off"
+                maxLength={120}
+                placeholder={
+                  values.heardFrom === 'other'
+                    ? c.heardFromOtherPlaceholder
+                    : c.heardFromReferralPlaceholder
+                }
+                value={values.heardFromDetail}
+                onChange={update}
+                aria-invalid={Boolean(errors.heardFromDetail)}
+                aria-describedby={
+                  errors.heardFromDetail
+                    ? `${formId}-heardFromDetail-error`
+                    : undefined
+                }
+              />
+              {errors.heardFromDetail && (
+                <small
+                  className="field-error"
+                  id={`${formId}-heardFromDetail-error`}
+                >
+                  {errors.heardFromDetail}
+                </small>
+              )}
+            </div>
+          )}
           <div className="honeypot" aria-hidden="true">
             <label htmlFor={`${formId}-extra-check`}>
               Leave this field blank
@@ -1330,17 +1370,15 @@ export default function BookingForm({
             </button>
           </div>
         ) : (
-          <>
+          <div className={stepped ? 'form-step-nav is-final' : undefined}>
             {stepped && (
-              <div className="form-step-nav">
-                <button
-                  type="button"
-                  className="button button-secondary"
-                  onClick={goToPreviousStep}
-                >
-                  {c.back}
-                </button>
-              </div>
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={goToPreviousStep}
+              >
+                {c.back}
+              </button>
             )}
             <button
               className="button button-primary form-submit"
@@ -1358,7 +1396,7 @@ export default function BookingForm({
                 </>
               )}
             </button>
-          </>
+          </div>
         )}
         <p className="form-privacy">
           {c.privacy} <Link to="/privacy-policy">{c.privacyLabel}</Link>

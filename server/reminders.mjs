@@ -80,6 +80,15 @@ export const QUOTE_EXPIRY_DAYS = 30;
  *  - a quote nobody booked within 30 days (its link has expired) becomes Done.
  * Each automatic close adds a line to the team notes saying why.
  */
+/** Unfinished-request leads are kept for 30 days. */
+export async function removeOldLeads({ db, now = Date.now() }) {
+  try {
+    await db.remove('request_leads', { created_at: `lt.${new Date(now - 30 * 86_400_000).toISOString()}` });
+  } catch (error) {
+    console.error('[reminders] Old leads could not be removed', { errorType: error?.name || 'unknown' });
+  }
+}
+
 export async function updateStatuses({ db, sendMail, now = Date.now() }) {
   if (!db) return { done: 0, missed: 0, expired: 0, reviews: 0 };
   const today = centralNow(now).date;

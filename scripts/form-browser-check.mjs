@@ -52,6 +52,12 @@ try {
       },
     });
   });
+  const leadsSent = [];
+  await page.route('**/api/lead', (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204 });
+    leadsSent.push(JSON.parse(route.request().postData()));
+    return route.fulfill({ json: { ok: true, id: 'lead-1', key: 'lead-key-1' } });
+  });
   await page.route('**/api/contact', (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204 });
     sent.push(JSON.parse(route.request().postData()));
@@ -61,103 +67,98 @@ try {
   await page.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
   const form = page.locator('form').filter({ has: page.getByLabel('Service needed') });
 
-  // Step 1: service, request type, area dropdown and street address.
+  // Step 1 of 3: service and request type only.
+  assert.match(await form.innerText(), /Step 1 of 3/);
   await form.getByLabel('Service needed').selectOption('windshield-replacement');
-  await form.locator('input[name="requestType"][value="appointment"]').check();
+  assert.equal(await form.locator('input[name="requestType"]').count(), 0, 'No request-type question: the form books an appointment');
+  assert.match(await form.innerText(), /Tell us about the damage/);
+  // Glass jobs must say where the damage is: big picture cards, like the step's title asks.
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  await form.locator('text=Choose where your damaged glass is.').waitFor();
+  assert.match(await form.innerText(), /Step 1 of 3/, 'Stays on the damage step');
+  // Picture cards of a modern car (public-domain CC0 model: no credit line).
+  assert.equal(await form.locator('.dmg-area img').count(), 4, 'Four car photos');
+  // Nothing pops in: the damage questions below stay put whatever is tapped.
+  const typeTop = () => form.locator('.dmg-choice legend').first().evaluate((e) => Math.round(e.getBoundingClientRect().top + scrollY));
+  const before = await typeTop();
+  // Rear marks the back glass; tapping again clears it.
+  await form.getByRole('button', { name: 'Rear', exact: true }).click();
+  assert.equal(await form.getByRole('button', { name: 'Rear', exact: true }).getAttribute('aria-pressed'), 'true', 'Rear card marks the back glass');
+  await form.getByRole('button', { name: 'Rear', exact: true }).click();
+  assert.equal(await form.getByRole('button', { name: 'Rear', exact: true }).getAttribute('aria-pressed'), 'false', 'Tapping again clears it');
+  // Front marks the windshield.
+  await form.getByRole('button', { name: 'Front', exact: true }).click();
+  assert.equal(await form.getByRole('button', { name: 'Front', exact: true }).getAttribute('aria-pressed'), 'true');
+  // A side card swaps the cards for that side's glass, in the same box (keyboard works too).
+  await form.getByRole('button', { name: /^Driver side/ }).click();
+  assert.equal(await form.getByRole('button', { name: 'Passenger front window' }).count(), 0, 'Only driver-side glass shown');
+  assert.ok(Math.abs((await typeTop()) - before) <= 4, 'The page below does not jump');
+  await form.getByRole('button', { name: 'Driver front window' }).focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await form.getByRole('button', { name: 'Driver front window' }).getAttribute('aria-pressed'), 'true');
+  await form.getByRole('button', { name: 'Done' }).click();
+  assert.match(await form.getByRole('button', { name: /^Driver side/ }).innerText(), /1 selected/, 'The side card shows its count');
+  assert.ok(Math.abs((await typeTop()) - before) <= 4, 'Still no jump after Done');
+  // Size waits for chip or crack, but is always on screen.
+  assert.equal(await form.locator('input[name$="-size"]').first().isDisabled(), true);
+  await form.locator('label.dmg-pill:has-text("Crack")').click();
+  await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').click();
+  await form.locator('label.dmg-pill:has-text("Shattered or broken")').click();
+  assert.equal(await form.locator('input[name$="-size"]').first().isDisabled(), true, 'No size for shattered glass');
+  await form.locator('label.dmg-pill:has-text("Crack")').click();
+  await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').click();
+
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+
+  // Step 2 of 3: contact first, so the team can call back if the customer leaves.
+  assert.match(await form.innerText(), /Step 2 of 3/);
   const area = form.getByLabel('City or neighborhood');
   assert.ok((await area.locator('optgroup').count()) >= 7, 'Areas are grouped by parish');
   assert.equal(await area.locator('option', { hasText: 'Mid-City, New Orleans' }).count(), 1);
   await form.getByRole('button', { name: 'Next', exact: true }).click();
   assert.match(await form.innerText(), /Choose your city or neighborhood/);
+  assert.equal(leadsSent.length, 0, 'No lead until the contact step is valid');
+  await form.getByLabel('Full name').fill('Test Customer');
+  await form.getByLabel('Phone').fill('5045550100');
+  await form.getByLabel('Email address').fill('customer@example.test');
   await area.selectOption('Metairie');
   await form.getByLabel('Street address or ZIP code').fill('123 Veterans Blvd');
   await form.getByRole('button', { name: 'Next', exact: true }).click();
+  for (let i = 0; i < 50 && !leadsSent.length; i += 1) await page.waitForTimeout(100);
+  assert.deepEqual(
+    { name: leadsSent[0].fullName, phone: leadsSent[0].phone, area: leadsSent[0].area, service: leadsSent[0].serviceId },
+    { name: 'Test Customer', phone: '5045550100', area: 'Metairie', service: 'windshield-replacement' },
+    'Lead saved after the contact step',
+  );
 
-  // Step 2: a VIN fills year, make and model.
-  await form.getByLabel('VIN Number').fill('1hgcv1f34ma000000');
-  assert.equal(await form.getByLabel('VIN Number').inputValue(), '1HGCV1F34MA000000', 'VIN is upper-cased');
+  // Step 3 of 3: the vehicle. The extras (VIN, plate, photos, message) are folded away.
+  assert.match(await form.innerText(), /Step 3 of 3/);
+  assert.equal(await form.locator('.appt').isVisible(), false, 'No calendar on the vehicle step');
+  // VIN sits on top of the vehicle step (it fills the rest); the extras stay folded.
+  const vinBox = await form.locator('.vin-top').boundingBox();
+  const yearBox = await form.getByLabel('Year').boundingBox();
+  assert.ok(vinBox.y < yearBox.y, 'VIN comes before year, make and model');
+  assert.equal(await form.getByLabel('Plate No.').isVisible(), false, 'Plate is an optional extra, folded away');
+  await form.getByRole('button', { name: /Add details \(optional\)/ }).click();
+  assert.equal(await form.getByRole('button', { name: /Add details \(optional\)/ }).getAttribute('aria-expanded'), 'true');
+
+  // A VIN fills year, make and model.
+  await form.getByLabel(/VIN/).fill('1hgcv1f34ma000000');
+  assert.equal(await form.getByLabel(/VIN/).inputValue(), '1HGCV1F34MA000000', 'VIN is upper-cased');
   await page.waitForSelector('text=Found: 2021 Honda Accord');
   assert.match(await form.innerText(), /driver-assist cameras/);
   assert.equal(await form.getByLabel('Year').inputValue(), '2021');
   assert.equal(await form.locator('select[name="vehicleMake"]').inputValue(), 'Honda');
   await page.waitForFunction(() => document.querySelector('select[name="vehicleModel"]')?.value === 'Accord');
   await form.getByLabel('Plate No.').fill('ABC123');
-
-  // Damage picker: the 3D car (tap glass on it) and the list of named glass, then type and size.
-  await form.locator('.dmg3d canvas').waitFor();
-  const tapGlass = async (part) => {
-    const at = await form.locator('.dmg3d').evaluate((box, id) => box.__car.screenPoint(id), part);
-    await page.mouse.click(at.x, at.y);
-  };
-  assert.match(await form.locator('.dmg3d-credit').innerText(), /by TopoSphere, generated with Sloyd, CC BY 4\.0/, 'Model credit shown (CC BY)');
-  await form.locator('.dmg-view', { hasText: /^Rear$/ }).click();
-  await tapGlass('back_glass');
-  assert.equal(await form.getByRole('button', { name: 'Back glass' }).getAttribute('aria-pressed'), 'true', 'Tapping the 3D back glass selects it');
-  await tapGlass('back_glass');
-  assert.equal(await form.getByRole('button', { name: 'Back glass' }).getAttribute('aria-pressed'), 'false', 'Tapping again clears it');
-  await form.locator('.dmg-view:has-text("Front")').click();
-  await tapGlass('windshield');
-  assert.equal(await form.getByRole('button', { name: 'Windshield', exact: true }).getAttribute('aria-pressed'), 'true');
-  await form.getByRole('button', { name: 'Windshield', exact: true }).click();
-  await form.getByRole('button', { name: 'Windshield', exact: true }).click();
-  await form.getByRole('button', { name: 'Driver front window' }).focus();
-  await page.keyboard.press('Enter');
-  assert.equal(await form.getByRole('button', { name: 'Windshield', exact: true }).getAttribute('aria-pressed'), 'true');
-  assert.match(await form.locator('.dmg-summary').innerText(), /Damaged: Windshield, Driver front window/);
-  await form.locator('label.dmg-pill:has-text("Crack")').click();
-  await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').click();
-  await form.locator('label.dmg-pill:has-text("Shattered or broken")').click();
-  assert.equal(await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').count(), 0, 'No size for shattered glass');
-  await form.locator('label.dmg-pill:has-text("Crack")').click();
-  await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').click();
-
-  // Appointment calendar: held windows are disabled, a fully held day can't be picked.
-  await form.getByRole('button', { name: 'Next', exact: true }).click();
-  assert.match(await form.innerText(), /Choose a day and time window/);
-  const showMonth = async (d) => {
-    while (!(await form.locator(`[data-day="${d}"]`).count())) await form.getByRole('button', { name: 'Next month' }).click();
-  };
-  await showMonth(fullDay);
-  assert.equal(await form.locator(`[data-day="${fullDay}"]`).getAttribute('aria-disabled'), 'true');
-  assert.match(await form.locator(`[data-day="${fullDay}"]`).getAttribute('aria-label'), /fully booked/);
-  await showMonth(day);
-  await form.locator(`[data-day="${day}"]`).click();
-  assert.equal(await form.locator('input[type=radio][value="0700-1000"]').isDisabled(), true, 'Held window is disabled');
-  await form.locator('input[type=radio][value="1000-1300"]').check();
-  assert.match(await form.innerText(), /Requested: .*midday \(10 AM–1 PM\)/i);
-
-  // A refresh keeps everything, including the step, VIN result and chosen time.
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForSelector('text=Step 2 of 4');
-  assert.equal(await form.getByLabel('VIN Number').inputValue(), '1HGCV1F34MA000000');
-  assert.equal(await form.getByLabel('Plate No.').inputValue(), 'ABC123');
-  await page.waitForFunction(() => document.querySelector('select[name="vehicleModel"]')?.value === 'Accord');
-  assert.match(await form.innerText(), /driver-assist cameras/);
-  assert.equal(await form.locator('input[type=radio][value="1000-1300"]').isChecked(), true);
-  await form.getByRole('button', { name: 'Back', exact: true }).click();
-  assert.equal(await form.getByLabel('City or neighborhood').inputValue(), 'Metairie');
-  assert.equal(await form.getByLabel('Street address or ZIP code').inputValue(), '123 Veterans Blvd');
-  await form.getByRole('button', { name: 'Next', exact: true }).click();
-  await form.getByRole('button', { name: 'Next', exact: true }).click();
-
-  // Step 3 and 4.
-  await form.getByLabel('Full name').fill('Test Customer');
-  await form.getByLabel('Phone').fill('5045550100');
-  await form.getByLabel('Email address').fill('customer@example.test');
   // "How did you hear about us?": Other needs a detail; Referral asks who.
   await form.locator('select[name="heardFrom"]').selectOption('other');
-  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  await form.getByRole('button', { name: /Send quote request/ }).click();
   await form.locator('text=Tell us where you heard about us.').waitFor();
-  assert.match(await form.innerText(), /Step 3 of 4/, 'Stays on the details step');
+  assert.match(await form.innerText(), /Step 3 of 3/, 'Stays on the vehicle step');
   await form.locator('select[name="heardFrom"]').selectOption('referral');
   assert.match(await form.innerText(), /Who referred you\?/);
   await form.locator('input[name="heardFromDetail"]').fill('Jane Doe');
-  await form.getByRole('button', { name: 'Next', exact: true }).click();
-  // The estimate from the price book shows on the last step.
-  await form.locator('.estimate-box').waitFor();
-  assert.match(await form.locator('.estimate-box').innerText(), /Estimated price\s*\$284\.57–\$372\.13/);
-  assert.match(await form.locator('.estimate-box').innerText(), /Estimate only/);
-  assert.deepEqual(estimateAsks.at(-1), { serviceId: 'windshield-replacement', damagedParts: 'windshield,driver_front', vehicleMake: 'Honda' });
   // Damage photos: a big 3000×2000 photo is shrunk on the device before sending.
   const bigPhoto = await page.evaluate(async () => {
     const c = document.createElement('canvas');
@@ -187,7 +188,41 @@ try {
   assert.equal(await form.locator('.photo-thumb').count(), 0);
   await form.locator('input[type=file]').setInputFiles({ name: 'crack.png', mimeType: 'image/png', buffer: bigBuffer });
   await form.locator('.photo-thumb').waitFor();
-  await form.getByRole('button', { name: /Send service request/ }).click();
+
+  // A quote request: no day or time here; that is booked later from the quote email.
+  assert.equal(await form.locator('.appt').isVisible(), false, 'No calendar: the time is booked from the quote email');
+  assert.match(await form.locator('.form-alt').innerText(), /Want a price right now\?/);
+  assert.equal(await form.locator('.form-alt a[href="/instant-quote"]').count(), 1);
+  assert.equal(await form.locator('.form-alt a[href^="tel:"]').count(), 1);
+  assert.equal(await form.locator('.form-alt .button').count(), 0, 'Links, not buttons: Send is the only red button');
+
+  // A refresh keeps everything, including the step.
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('text=Step 3 of 3');
+  assert.equal(await form.getByLabel(/VIN/).inputValue(), '1HGCV1F34MA000000');
+  assert.equal(await form.getByLabel('Plate No.').inputValue(), 'ABC123');
+  await page.waitForFunction(() => document.querySelector('select[name="vehicleModel"]')?.value === 'Accord');
+  assert.match(await form.innerText(), /driver-assist cameras/);
+  await form.getByRole('button', { name: 'Back', exact: true }).click();
+  assert.equal(await form.getByLabel('City or neighborhood').inputValue(), 'Metairie');
+  assert.equal(await form.getByLabel('Street address or ZIP code').inputValue(), '123 Veterans Blvd');
+  assert.equal(await form.getByLabel('Full name').inputValue(), 'Test Customer');
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  for (let i = 0; i < 50 && leadsSent.length < 2; i += 1) await page.waitForTimeout(100);
+  assert.equal(leadsSent.length, 2, 'Going through the contact step again updates the lead');
+  assert.equal(leadsSent.at(-1).id, 'lead-1', 'The same lead is updated, not duplicated');
+  // The photo was not kept across the refresh: add it again.
+  if (!(await form.locator('.photo-thumb').count())) {
+    if (!(await form.locator('input[type=file]').isVisible())) await form.getByRole('button', { name: /Add details \(optional\)/ }).click();
+    await form.locator('input[type=file]').setInputFiles({ name: 'crack.png', mimeType: 'image/png', buffer: bigBuffer });
+    await form.locator('.photo-thumb').waitFor();
+  }
+  // The estimate from the price book shows on the last step.
+  await form.locator('.estimate-box').waitFor();
+  assert.match(await form.locator('.estimate-box').innerText(), /Estimated price\s*\$284\.57–\$372\.13/);
+  assert.match(await form.locator('.estimate-box').innerText(), /Estimate only/);
+  assert.deepEqual(estimateAsks.at(-1), { serviceId: 'windshield-replacement', damagedParts: 'windshield,driver_front', vehicleMake: 'Honda' });
+  await form.getByRole('button', { name: /Send quote request/ }).click();
   await page.waitForSelector('text=Your request was accepted.');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].vehicle, '2021 Honda Accord');
@@ -197,8 +232,9 @@ try {
   assert.equal(sent[0].plateNumber, 'ABC123');
   assert.match(sent[0].cameraFeatures, /Lane departure warning/);
   assert.doesNotMatch(sent[0].message || '', /VIN|Plate|Camera features/);
-  assert.equal(sent[0].preferredDate, day);
-  assert.equal(sent[0].preferredWindow, '1000-1300');
+  assert.equal(sent[0].requestType, 'quotation', 'The form asks for a quote');
+  assert.equal(sent[0].preferredDate, '');
+  assert.equal(sent[0].preferredWindow, '');
   assert.equal(sent[0].heardFrom, 'referral');
   assert.equal(sent[0].damagedParts, 'windshield,driver_front');
   assert.equal(sent[0].damageType, 'crack');
@@ -209,6 +245,7 @@ try {
   assert.ok(sentBytes <= 160 * 1024, `Photo shrunk to ${Math.round(sentBytes / 1024)} KB`);
   console.log(`  photo: ${Math.round(bigBuffer.length / 1024)} KB PNG → ${Math.round(sentBytes / 1024)} KB sent`);
   assert.equal(sent[0].heardFromDetail, 'Jane Doe');
+  assert.deepEqual(sent[0].lead, { id: 'lead-1', key: 'lead-key-1' }, 'The sent request completes its lead');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('tmi-request-draft')), null, 'Draft cleared after sending');
   for (const key of ['vehicleYear', 'vehicleModel', 'vehicleOther', 'area'])
     assert.equal(key in sent[0], false, `${key} stays in the browser`);
@@ -218,14 +255,18 @@ try {
   // Without a VIN: dropdowns, then "not listed" and a failed list fall back to typing.
   await page.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
   await form.getByLabel('Service needed').selectOption('windshield-repair');
-  await form.locator('input[name="requestType"][value="urgent"]').check();
+  await form.getByRole('button', { name: 'Front', exact: true }).click();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  await form.getByLabel('Full name').fill('Second Customer');
+  await form.getByLabel('Phone').fill('5045550101');
+  await form.getByLabel('Email address').fill('second@example.test');
   await form.getByLabel('City or neighborhood').selectOption('Other place within 40 miles');
   await form.getByLabel('Street address or ZIP code').fill('70301');
   await form.getByRole('button', { name: 'Next', exact: true }).click();
-  await form.getByLabel('VIN Number').fill('JTDBR32E720000000');
-  await form.getByLabel('Plate No.').fill('XYZ9');
-  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  // VIN and plate are optional now: only year, make and model are asked.
+  await form.getByRole('button', { name: /Send quote request/ }).click();
   assert.match(await form.innerText(), /Choose your vehicle year, make, and model/);
+  assert.doesNotMatch(await form.innerText(), /Enter the VIN|Enter the plate/i, 'VIN and plate are not required');
   await form.getByLabel('Year').selectOption('2019');
   await form.locator('select[name="vehicleMake"]').selectOption('Toyota');
   await page.waitForFunction(() => document.querySelectorAll('select[name="vehicleModel"] option').length > 2);
@@ -235,29 +276,17 @@ try {
   await form.locator('select[name="vehicleMake"]').selectOption('Honda');
   await page.waitForSelector('text=The model list is unavailable right now');
   await form.locator('input[name="vehicleOther"]').fill('Accord Sport');
-  assert.equal(await form.locator('.appt').count(), 0, 'Urgent requests skip the calendar');
-  // Quotations skip it too: the customer books after agreeing to the quote.
-  await form.getByRole('button', { name: 'Back', exact: true }).click();
-  await form.locator('input[name="requestType"][value="quotation"]').check();
-  await form.getByRole('button', { name: 'Next', exact: true }).click();
-  assert.equal(await form.locator('.appt').count(), 0, 'Quotations skip the calendar');
-  assert.match(await form.innerText(), /send your quotation breakdown first/);
-  await form.getByRole('button', { name: 'Back', exact: true }).click();
-  await form.locator('input[name="requestType"][value="urgent"]').check();
-  await form.getByRole('button', { name: 'Next', exact: true }).click();
-  assert.match(await form.innerText(), /We’ll call you as soon as possible/);
-  await form.getByRole('button', { name: 'Next', exact: true }).click();
-  await form.getByLabel('Full name').fill('Second Customer');
-  await form.getByLabel('Phone').fill('5045550101');
-  await form.getByLabel('Email address').fill('second@example.test');
+  await form.getByRole('button', { name: /Add details \(optional\)/ }).click();
+  await form.getByLabel(/VIN/).fill('JTDBR32E720000000');
+  await form.getByLabel('Plate No.').fill('XYZ9');
   await form.locator('select[name="heardFrom"]').selectOption('facebook');
   assert.equal(await form.locator('input[name="heardFromDetail"]').count(), 0, 'Facebook needs no detail');
-  await form.getByRole('button', { name: 'Next', exact: true }).click();
-  await form.getByRole('button', { name: /Send service request/ }).click();
+  await form.getByRole('button', { name: /Send quote request/ }).click();
   await page.waitForSelector('text=Your request was accepted.');
   assert.equal(sent[1].vehicle, '2019 Honda Accord Sport');
   assert.equal(sent[1].location, '70301', 'Other area sends only the address');
   assert.doesNotMatch(sent[1].message, /Camera features/);
+  assert.equal(sent[1].requestType, 'quotation');
   assert.equal(sent[1].preferredWindow, '');
   assert.equal(sent[1].heardFrom, 'facebook');
   assert.equal(sent[1].heardFromDetail, '');
@@ -267,46 +296,29 @@ try {
   assert.equal(await page.locator('input[name="requestType"]').count(), 0, 'No request form on Contact');
   assert.deepEqual(
     await page.locator('.contact-action').evaluateAll((els) => els.map((a) => a.getAttribute('href'))),
-    ['/book-service#type=appointment', '/book-service#type=quotation', '/instant-quote'],
+    ['/book-service', '/instant-quote'],
   );
-  await page.locator('.contact-action', { hasText: 'Get an exact quote' }).click();
-  await page.waitForURL('**/book-service#type=quotation');
-  await page.locator('input[name="requestType"][value="quotation"]:checked').waitFor();
 
-  // "Other / not listed" make (the short form on Home).
+  // The form on Home has the same 3 steps; "Other / not listed" make on its vehicle step.
   await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+  // Start fresh: a kept draft would reopen the form at its saved step.
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload({ waitUntil: 'networkidle' });
+  assert.match(await form.innerText(), /Step 1 of 3/, 'Home form is stepped too');
+  await form.getByLabel('Service needed').selectOption('windshield-repair');
+  await form.getByRole('button', { name: 'Front', exact: true }).click();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  await form.getByLabel('Full name').fill('Home Customer');
+  await form.getByLabel('Phone').fill('5045550105');
+  await form.getByLabel('Email address').fill('home@example.test');
+  await form.getByLabel('City or neighborhood').selectOption('Metairie');
+  await form.getByLabel('Street address or ZIP code').fill('1 Home St');
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  assert.match(await form.innerText(), /Step 3 of 3/);
   await form.getByLabel('Year').selectOption('2008');
   await form.locator('select[name="vehicleMake"]').selectOption('other');
   assert.equal(await form.locator('select[name="vehicleModel"]').count(), 0);
   assert.ok(await form.getByLabel('Make and model').isVisible());
-
-  // The owner's schedule from admin Settings: Saturdays only, one Evening window.
-  {
-    const owned = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    let saturday = addDays(centralNow().date, 2);
-    while (new Date(`${saturday}T12:00:00Z`).getUTCDay() !== 6) saturday = addDays(saturday, 1);
-    const schedule = { windows: [{ name: 'Evening', start: '17:00', end: '19:30' }], days: [6], daysAhead: 30, leadHours: 2, closedDates: [] };
-    await owned.route('**/api/availability**', (route) => route.fulfill({ json: { schedule, taken: {}, live: true } }));
-    await owned.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
-    await owned.evaluate(() => sessionStorage.clear());
-    await owned.reload({ waitUntil: 'networkidle' });
-    const f = owned.locator('form').filter({ has: owned.getByLabel('Service needed') });
-    await f.getByLabel('Service needed').selectOption('windshield-repair');
-    await f.locator('input[name="requestType"][value="appointment"]').check();
-    await f.getByLabel('City or neighborhood').selectOption('Metairie');
-    await f.getByLabel('Street address or ZIP code').fill('1 Test St');
-    await f.getByRole('button', { name: 'Next', exact: true }).click();
-    assert.match(await f.locator('.appt-legend').innerText(), /Sat, 5 PM to 7:30 PM/);
-    const monday = addDays(saturday, 2);
-    while (!(await f.locator(`[data-day="${saturday}"]`).count())) await f.getByRole('button', { name: 'Next month' }).click();
-    if (await f.locator(`[data-day="${monday}"]`).count())
-      assert.equal(await f.locator(`[data-day="${monday}"]`).getAttribute('aria-disabled'), 'true', 'Weekdays are off');
-    await f.locator(`[data-day="${saturday}"]`).click();
-    assert.equal(await f.locator('.appt-window input[type=radio]').count(), 1);
-    await f.locator('input[type=radio][value="1700-1930"]').check();
-    assert.match(await f.locator('.appt-summary').innerText(), /evening \(5–7:30 PM\)/);
-    await owned.close();
-  }
 
   // Booking from a quotation email: the quote, the calendar, then a held time.
   {
@@ -350,31 +362,30 @@ try {
     await est.reload({ waitUntil: 'networkidle' });
     const ef = est.locator('form').filter({ has: est.getByLabel('Service needed') });
     await ef.getByLabel('Service needed').selectOption('windshield-replacement');
-    await ef.locator('input[name="requestType"][value="estimate"]').check();
-    assert.equal(await ef.getByLabel('City or neighborhood').isVisible(), false, 'Only service and type for an estimate');
-    await ef.getByRole('button', { name: 'Get my instant estimate' }).click();
+    await ef.getByRole('button', { name: 'Front', exact: true }).click();
+    await ef.getByRole('button', { name: 'Next', exact: true }).click();
+    await ef.getByLabel('Full name').fill('Quote Customer');
+    await ef.getByLabel('Phone').fill('5045550104');
+    await ef.getByLabel('City or neighborhood').selectOption('Metairie');
+    await ef.getByLabel('Email address').fill('quote@example.test');
+    await ef.getByLabel('Street address or ZIP code').fill('1 Test St');
+    await ef.getByRole('button', { name: 'Next', exact: true }).click();
+    await ef.getByLabel('Year').selectOption('2019');
+    await ef.locator('select[name="vehicleMake"]').selectOption('other');
+    await ef.locator('input[name="vehicleOther"]').fill('Test Car');
+    await ef.locator('.form-alt').getByRole('link', { name: 'Instant Quote' }).click();
     await est.waitForURL('**/instant-quote');
     await est.locator('iframe.omega-quoter').waitFor();
-    // The short form on Home offers it too.
-    await est.goto(`${base}/`, { waitUntil: 'networkidle' });
-    const home = est.locator('form').filter({ has: est.getByLabel('Service needed') });
-    assert.deepEqual(await home.locator('input[name="requestType"]').evaluateAll((els) => els.map((e) => e.value)), ['appointment', 'urgent', 'quotation', 'estimate']);
-    await home.locator('input[name="requestType"][value="estimate"]').check();
-    assert.equal(await home.getByLabel('Full name').isVisible(), false, 'Only service and type for an estimate');
-    await home.getByRole('button', { name: 'Get my instant estimate' }).click();
-    await est.waitForURL('**/instant-quote');
-    await est.locator('iframe.omega-quoter').waitFor();
-    // Happy with the estimate: book it, with Appointment already chosen.
-    await est.getByRole('link', { name: 'Book my appointment' }).click();
-    await est.waitForURL('**/book-service#type=appointment');
-    await est.locator('input[name="requestType"][value="appointment"]:checked').waitFor();
+    // Happy with the estimate: ask for the exact quote.
+    await est.getByRole('link', { name: 'Request my exact quote' }).click();
+    await est.waitForURL('**/book-service');
+    await est.getByLabel('Service needed').waitFor();
     await est.close();
   }
 
-  // No 3D (model can't load): the flat drawing shows and the glass list still works.
+  // Phones: stacked picture cards, a side's glass in the same box, then all glass.
   {
     const flat = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    await flat.route('**/models/sedan.glb', (route) => route.fulfill({ status: 404, body: '' }));
     await flat.route('**/api/availability**', (route) => route.fulfill({ json: { taken: {}, live: true } }));
     await flat.route('**/api/estimate', (route) => route.fulfill({ json: { estimate: null } }));
     await flat.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
@@ -382,14 +393,22 @@ try {
     await flat.reload({ waitUntil: 'networkidle' });
     const ff = flat.locator('form').filter({ has: flat.getByLabel('Service needed') });
     await ff.getByLabel('Service needed').selectOption('car-window-replacement');
-    await ff.locator('input[name="requestType"][value="quotation"]').check();
-    await ff.getByLabel('City or neighborhood').selectOption('Metairie');
-    await ff.getByLabel('Street address or ZIP code').fill('1 Test St');
-    await ff.getByRole('button', { name: 'Next', exact: true }).click();
-    await ff.locator('.dmg-car svg').waitFor();
-    assert.equal(await ff.locator('.dmg3d').count(), 0, 'Flat drawing instead of 3D');
+    // Step 1 on a phone: stacked picture cards. Front marks the windshield, a side shows only its glass.
+    await ff.getByRole('button', { name: 'Front', exact: true }).click();
+    assert.equal(await ff.getByRole('button', { name: 'Front', exact: true }).getAttribute('aria-pressed'), 'true', 'Front card marks the windshield');
+    await ff.getByRole('button', { name: /^Passenger side/ }).click();
+    assert.equal(await ff.getByRole('button', { name: 'Driver front window' }).count(), 0, 'Only passenger glass shown');
     await ff.getByRole('button', { name: 'Passenger rear window' }).click();
-    assert.match(await ff.locator('.dmg-summary').innerText(), /Passenger rear window/);
+    await ff.getByRole('button', { name: 'Done' }).click();
+    // "See all glass" lists every piece in the same box.
+    await ff.getByRole('button', { name: /See all glass/ }).click();
+    assert.equal(await ff.locator('.dmg-panel-list button').count(), 11, 'All glass listed');
+    await ff.getByRole('button', { name: 'Done' }).click();
+    // The cards are stacked one per row on a phone.
+    const [c1, c2] = await ff.locator('.dmg-area').evaluateAll((cards) => cards.slice(0, 2).map((c) => c.getBoundingClientRect().top));
+    assert.ok(c2 > c1 + 50, 'Cards stack on phones');
+    await ff.getByRole('button', { name: 'Next', exact: true }).click();
+    assert.match(await ff.innerText(), /Step 2 of 3/, 'Damage chosen: on to contact');
     await flat.close();
   }
 
@@ -398,4 +417,4 @@ try {
   await browser.close();
   await vite.close();
 }
-console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, heard-about-us question, no calendar for quotations, booking from a quote, compressed photos, 3D damage picker with flat fallback, price estimate, instant estimate to Omega, draft kept on refresh and submitted payload.');
+console.log('Form browser check passed: 3-step quote request (no calendar), unfinished-request lead, folded optional details, area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, heard-about-us question, no calendar for quotations, booking from a quote, compressed photos, damage picture cards, price estimate, instant estimate to Omega, draft kept on refresh and submitted payload.');

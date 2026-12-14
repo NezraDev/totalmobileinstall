@@ -42,15 +42,7 @@ export default function BookService() {
               initialLocation={request.location}
             />
             <aside className="booking-aside">
-              <h2>{data.helpHeading}</h2>
-              <p>{data.helpCopy}</p>
-              <div className="contact-details">
-                <a className="text-link" href={data.phoneHref}>
-                  {data.phone}
-                </a>
-                <a href={`mailto:${data.email}`}>{data.email}</a>
-              </div>
-              <h3>{data.hoursHeading}</h3>
+              <h2>{data.hoursHeading}</h2>
               {data.hours.map((hours) => (
                 <p key={hours.days}>
                   {hours.days}: {hours.time}

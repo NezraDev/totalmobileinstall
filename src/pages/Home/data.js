@@ -11,8 +11,8 @@ export const data = {
     label: 'New Orleans, LA · Mobile services',
     description:
       'Automobile glass repair, calibration, and detailing from a local, family-owned team. We come to your home or workplace.',
-    primary: 'Book Mobile Service',
-    secondary: 'Call 1-504-207-7742',
+    primary: 'Instant Quote',
+    secondary: 'Call Our Team',
     note: 'Your vehicle. Your place. Our precision.',
     explore: 'Explore our work',
   },

@@ -20,7 +20,9 @@ export default function Footer() {
     });
     const attach = () =>
       document
-        .querySelectorAll('.booking-form-wrap,.location-map,.site-footer')
+        .querySelectorAll(
+          '.booking-form-wrap,.location-map,.site-footer,.omega-quoter',
+        )
         .forEach((el) => observer.observe(el));
     attach();
     const mutation = new MutationObserver(attach);
@@ -95,10 +97,10 @@ export default function Footer() {
       <div className={`mobile-actions ${suppressed ? 'suppressed' : ''}`}>
         <a href={business.phoneHref}>
           <Phone size={18} />
-          {ui.call}
+          {ui.callTeam}
         </a>
-        <Link to="/book-service">
-          {ui.book}
+        <Link to={ui.quoteHref}>
+          {ui.quote}
           <ArrowUpRight size={18} />
         </Link>
       </div>

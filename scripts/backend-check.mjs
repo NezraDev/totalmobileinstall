@@ -1214,4 +1214,60 @@ const contactRequest = (body = valid) =>
   assert.equal((await (await q(`/api/quote?t=${encodeURIComponent(t)}`)).json()).status, 'booked', 'One use');
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians, quotations, review requests, quote follow-ups, request links, damage photos, technician accounts, the damage picker, the price book, automatic statuses and moving an appointment that cannot be kept.');
+// 19. "Didn't finish" leads: saved after the contact step, completed on send, listed in admin.
+{
+  const { createLeadHandler } = await import('../server/leads.mjs');
+  const { removeOldLeads } = await import('../server/reminders.mjs');
+  const db = fakeDb();
+  let clock = Date.now();
+  const leads = createLeadHandler({ env: { ALLOWED_ORIGINS: origin }, db, now: () => clock });
+  const post = (body, from = origin) =>
+    leads(new Request('https://backend.test/api/lead', { method: 'POST', headers: { ...(from ? { Origin: from } : {}), 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), '10.9.9.9');
+  const contactStep = { fullName: 'Lena Diaz', phone: '504-555-0190', area: 'Kenner', location: '70062', serviceId: 'windshield-replacement', requestType: 'appointment' };
+  assert.equal((await post(contactStep, 'https://evil.test')).status, 403, 'Other sites refused');
+  assert.equal((await post(contactStep, null)).status, 403, 'No origin refused');
+  assert.equal((await post({ ...contactStep, phone: '123' })).status, 422, 'Needs a real phone');
+  assert.equal((await post({ ...contactStep, website: 'spam' })).status, 200);
+  assert.equal(db.tables.request_leads?.length || 0, 0, 'Spam trap saves nothing');
+  const first = await (await post(contactStep)).json();
+  assert.ok(first.id && first.key, 'Lead saved, with a key for this browser');
+  const lead = () => db.tables.request_leads.find((r) => r.id === first.id);
+  assert.equal(lead().location, '70062, Kenner');
+  assert.ok(!('key' in lead()) && lead().key_hash, 'Only a hash of the key is stored');
+  // Same browser updates its lead; a wrong key starts a new one instead of editing.
+  await post({ ...contactStep, id: first.id, key: first.key, phone: '504-555-0191' });
+  assert.equal(lead().phone, '504-555-0191');
+  assert.equal(db.tables.request_leads.length, 1);
+  const other = await (await post({ ...contactStep, id: first.id, key: 'wrong' })).json();
+  assert.notEqual(other.id, first.id);
+  assert.equal(lead().phone, '504-555-0191', 'A wrong key cannot edit someone else’s lead');
+
+  // Admin: shown only after 10 minutes; dismissable; technicians can't see them.
+  const env = { SUPERADMIN_EMAIL: 'leads@example.test', ADMIN_PASSWORD: 'unfinished leads 1' };
+  const admin = createAdminHandler({ env, db, now: () => clock, sendMail: async () => {} });
+  const call = (path, init = {}) => admin(new Request(`https://site.test${path}`, { ...init, headers: { Origin: 'https://site.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), '10.3.3.3');
+  const login = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: env.SUPERADMIN_EMAIL, password: env.ADMIN_PASSWORD }) });
+  const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
+  assert.equal((await call('/api/admin/leads')).status, 401, 'Sign-in required');
+  assert.equal((await (await call('/api/admin/leads', { headers })).json()).leads.length, 0, 'Still typing: not listed yet');
+  clock += 11 * 60_000;
+  const listed = (await (await call('/api/admin/leads', { headers })).json()).leads;
+  assert.equal(listed.length, 2);
+  assert.ok(!('key_hash' in listed[0]), 'Key hash never leaves the server');
+  assert.equal((await call(`/api/admin/leads/${other.id}/dismiss`, { method: 'POST', headers, body: '{}' })).status, 200);
+  assert.equal((await (await call('/api/admin/leads', { headers })).json()).leads.length, 1, 'Dismissed lead hidden');
+
+  // Sending the full request completes the lead.
+  const contact = createContactHandler({ env: { ALLOWED_ORIGINS: origin, RESEND_API_KEY: 'k', ACTION_TOKEN_SECRET: 'a' }, db, send: async () => Response.json({ id: 'r' }), sendCopy: null });
+  assert.equal((await contact(contactRequest({ ...valid, lead: { id: first.id, key: first.key } }))).status, 202);
+  assert.ok(lead().completed_at, 'Lead completed by the sent request');
+  assert.equal(lead().request_id, db.rows.at(-1).id);
+  assert.equal((await (await call('/api/admin/leads', { headers })).json()).leads.length, 0, 'Finished customers leave the list');
+
+  // Leads older than 30 days are removed.
+  db.tables.request_leads.push({ id: 'old', created_at: new Date(Date.now() - 31 * 86_400_000).toISOString(), full_name: 'Old', phone: '5045550000', key_hash: 'x' });
+  await removeOldLeads({ db });
+  assert.ok(!db.tables.request_leads.some((r) => r.id === 'old'));
+}
+
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians, quotations, review requests, quote follow-ups, request links, damage photos, technician accounts, the damage picker, the price book, automatic statuses, moving an appointment that cannot be kept and unfinished-request leads.');

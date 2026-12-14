@@ -259,8 +259,19 @@ try {
   assert.equal(sent[1].heardFrom, 'facebook');
   assert.equal(sent[1].heardFromDetail, '');
 
-  // "Other / not listed" make.
+  // Contact points to booking, quotes and the instant estimate instead of repeating the form.
   await page.goto(`${base}/contact`, { waitUntil: 'networkidle' });
+  assert.equal(await page.locator('input[name="requestType"]').count(), 0, 'No request form on Contact');
+  assert.deepEqual(
+    await page.locator('.contact-action').evaluateAll((els) => els.map((a) => a.getAttribute('href'))),
+    ['/book-service#type=appointment', '/book-service#type=quotation', '/instant-quote'],
+  );
+  await page.locator('.contact-action', { hasText: 'Get an exact quote' }).click();
+  await page.waitForURL('**/book-service#type=quotation');
+  await page.locator('input[name="requestType"][value="quotation"]:checked').waitFor();
+
+  // "Other / not listed" make (the short form on Home).
+  await page.goto(`${base}/`, { waitUntil: 'networkidle' });
   await form.getByLabel('Year').selectOption('2008');
   await form.locator('select[name="vehicleMake"]').selectOption('other');
   assert.equal(await form.locator('select[name="vehicleModel"]').count(), 0);
@@ -326,6 +337,37 @@ try {
     await qp.close();
   }
 
+  // Instant estimate goes to the Omega quoter page.
+  {
+    const est = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await est.route('**/api/availability**', (route) => route.fulfill({ json: { taken, live: true } }));
+    await est.route('https://totalmobile.omegaedi.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>Omega quoter</p>' }));
+    await est.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
+    await est.evaluate(() => sessionStorage.clear());
+    await est.reload({ waitUntil: 'networkidle' });
+    const ef = est.locator('form').filter({ has: est.getByLabel('Service needed') });
+    await ef.getByLabel('Service needed').selectOption('windshield-replacement');
+    await ef.locator('input[name="requestType"][value="estimate"]').check();
+    assert.equal(await ef.getByLabel('City or neighborhood').isVisible(), false, 'Only service and type for an estimate');
+    await ef.getByRole('button', { name: 'Get my instant estimate' }).click();
+    await est.waitForURL('**/instant-quote');
+    await est.locator('iframe.omega-quoter').waitFor();
+    // The short form on Home offers it too.
+    await est.goto(`${base}/`, { waitUntil: 'networkidle' });
+    const home = est.locator('form').filter({ has: est.getByLabel('Service needed') });
+    assert.deepEqual(await home.locator('input[name="requestType"]').evaluateAll((els) => els.map((e) => e.value)), ['appointment', 'urgent', 'quotation', 'estimate']);
+    await home.locator('input[name="requestType"][value="estimate"]').check();
+    assert.equal(await home.getByLabel('Full name').isVisible(), false, 'Only service and type for an estimate');
+    await home.getByRole('button', { name: 'Get my instant estimate' }).click();
+    await est.waitForURL('**/instant-quote');
+    await est.locator('iframe.omega-quoter').waitFor();
+    // Happy with the estimate: book it, with Appointment already chosen.
+    await est.getByRole('link', { name: 'Book my appointment' }).click();
+    await est.waitForURL('**/book-service#type=appointment');
+    await est.locator('input[name="requestType"][value="appointment"]:checked').waitFor();
+    await est.close();
+  }
+
   // No 3D (model can't load): the flat drawing shows and the glass list still works.
   {
     const flat = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -353,4 +395,4 @@ try {
   await browser.close();
   await vite.close();
 }
-console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, heard-about-us question, no calendar for quotations, booking from a quote, compressed photos, 3D damage picker with flat fallback, price estimate, draft kept on refresh and submitted payload.');
+console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, heard-about-us question, no calendar for quotations, booking from a quote, compressed photos, 3D damage picker with flat fallback, price estimate, instant estimate to Omega, draft kept on refresh and submitted payload.');

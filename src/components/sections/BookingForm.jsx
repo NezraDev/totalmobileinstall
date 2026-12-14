@@ -1,7 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUpRight, Camera, Phone, CheckCircle2, LoaderCircle, X } from 'lucide-react';
-import { compressPhoto, PHOTO_MAX_COUNT, sizeText } from '../../integrations/photoCompress';
-import { Link } from 'react-router-dom';
+import {
+  ArrowUpRight,
+  Camera,
+  Phone,
+  CheckCircle2,
+  LoaderCircle,
+  X,
+} from 'lucide-react';
+import {
+  compressPhoto,
+  PHOTO_MAX_COUNT,
+  sizeText,
+} from '../../integrations/photoCompress';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   findService,
   services,
@@ -82,6 +93,8 @@ export default function BookingForm({
   compact = false,
   initialService = '',
   initialLocation = '',
+  // ?type=appointment / quotation / urgent from links such as the instant quote page.
+  initialType = '',
 }) {
   // Old ?service= links use pre-rename IDs; findService maps them to current ones.
   const initialMatch = findService(initialService);
@@ -96,7 +109,9 @@ export default function BookingForm({
     phone: '',
     email: '',
     serviceId: selectedInitialService?.id || '',
-    requestType: '',
+    requestType: ['appointment', 'quotation', 'urgent'].includes(initialType)
+      ? initialType
+      : '',
     vehicle: '',
     vehicleYear: '',
     vehicleMake: '',
@@ -130,14 +145,21 @@ export default function BookingForm({
   const [vinCheck, setVinCheck] = useState({ state: 'idle' });
   const lastVinRef = useRef('');
   // The owner's schedule and held windows; the defaults until they load.
-  const [slots, setSlots] = useState({ state: 'loading', taken: {}, schedule: DEFAULT_SCHEDULE });
+  const [slots, setSlots] = useState({
+    state: 'loading',
+    taken: {},
+    schedule: DEFAULT_SCHEDULE,
+  });
   const [slotsVersion, setSlotsVersion] = useState(0);
   // Saving starts only after the kept draft has been put back, so it is never overwritten.
   const [draftReady, setDraftReady] = useState(false);
   const isUrgent = values.requestType === 'urgent';
+  // Instant estimate opens the shop's Omega EDI quoter (/instant-quote); nothing is sent from here.
+  const isEstimate = values.requestType === 'estimate';
+  const navigate = useNavigate();
   // Quotations come first; the customer books a time after agreeing to the quote.
   const isQuotation = values.requestType === 'quotation';
-  const noCalendar = isUrgent || isQuotation;
+  const noCalendar = isUrgent || isQuotation || isEstimate;
   const needsSlot = values.requestType === 'appointment';
 
   // Bring back an unsent request after a refresh. Links that name a service or
@@ -155,8 +177,13 @@ export default function BookingForm({
         setValues((v) => ({
           ...v,
           ...keep,
-          ...(initialService ? { serviceId: selectedInitialService?.id || '' } : {}),
+          ...(initialService
+            ? { serviceId: selectedInitialService?.id || '' }
+            : {}),
           ...(initialLocation ? { location: initialLocation } : {}),
+          ...(['appointment', 'quotation', 'urgent'].includes(initialType)
+            ? { requestType: initialType }
+            : {}),
         }));
         if (draft.vinCheck?.state === 'found' && keep.vinNumber) {
           lastVinRef.current = keep.vinNumber;
@@ -164,11 +191,17 @@ export default function BookingForm({
         }
         if (stepped && Number.isInteger(draft.step))
           setStep(Math.min(Math.max(1, draft.step), lastStep));
-        const kept = JSON.parse(sessionStorage.getItem(PHOTO_DRAFT_KEY) || '[]');
+        const kept = JSON.parse(
+          sessionStorage.getItem(PHOTO_DRAFT_KEY) || '[]',
+        );
         if (Array.isArray(kept))
           setPhotos(
             kept
-              .filter((p) => typeof p?.dataUrl === 'string' && p.dataUrl.startsWith('data:image/'))
+              .filter(
+                (p) =>
+                  typeof p?.dataUrl === 'string' &&
+                  p.dataUrl.startsWith('data:image/'),
+              )
               .slice(0, PHOTO_MAX_COUNT),
           );
       }
@@ -197,7 +230,8 @@ export default function BookingForm({
   useEffect(() => {
     if (!draftReady || status === 'submitted') return;
     try {
-      if (photos.length) sessionStorage.setItem(PHOTO_DRAFT_KEY, JSON.stringify(photos));
+      if (photos.length)
+        sessionStorage.setItem(PHOTO_DRAFT_KEY, JSON.stringify(photos));
       else sessionStorage.removeItem(PHOTO_DRAFT_KEY);
     } catch {
       // Too big for this browser's storage: photos just won't survive a refresh.
@@ -230,7 +264,10 @@ export default function BookingForm({
     event.target.value = '';
     const room = PHOTO_MAX_COUNT - photos.length;
     if (!files.length || room <= 0) return;
-    setErrors((current) => ({ ...current, photos: files.length > room ? c.photoTooMany : undefined }));
+    setErrors((current) => ({
+      ...current,
+      photos: files.length > room ? c.photoTooMany : undefined,
+    }));
     setPhotoBusy(true);
     for (const file of files.slice(0, room)) {
       try {
@@ -238,7 +275,14 @@ export default function BookingForm({
         setPhotos((list) =>
           list.length >= PHOTO_MAX_COUNT
             ? list
-            : [...list, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, dataUrl: small.dataUrl, bytes: small.bytes }],
+            : [
+                ...list,
+                {
+                  id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                  dataUrl: small.dataUrl,
+                  bytes: small.bytes,
+                },
+              ],
         );
       } catch (error) {
         setErrors((current) => ({ ...current, photos: error.message }));
@@ -251,9 +295,12 @@ export default function BookingForm({
   useEffect(() => {
     const controller = new AbortController();
     fetchAvailability({ signal: controller.signal })
-      .then(({ taken, schedule }) => setSlots({ state: 'ready', taken, schedule }))
+      .then(({ taken, schedule }) =>
+        setSlots({ state: 'ready', taken, schedule }),
+      )
       .catch(() => {
-        if (!controller.signal.aborted) setSlots({ state: 'failed', taken: {}, schedule: DEFAULT_SCHEDULE });
+        if (!controller.signal.aborted)
+          setSlots({ state: 'failed', taken: {}, schedule: DEFAULT_SCHEDULE });
       });
     return () => controller.abort();
   }, [slotsVersion]);
@@ -265,7 +312,10 @@ export default function BookingForm({
     const gone = !findWindow(w, slots.schedule);
     if (gone || (d && (slots.taken[d] || []).includes(w))) {
       setValues((v) => ({ ...v, preferredWindow: '' }));
-      setErrors((e) => ({ ...e, preferredWindow: gone ? c.slotChanged : c.slotTaken }));
+      setErrors((e) => ({
+        ...e,
+        preferredWindow: gone ? c.slotChanged : c.slotTaken,
+      }));
     }
   }, [slots]);
   function chooseSlot({ date, window: w }) {
@@ -301,7 +351,8 @@ export default function BookingForm({
     fetchModels(make, year, controller.signal)
       .then((list) => setModels({ state: 'ready', list }))
       .catch(() => {
-        if (!controller.signal.aborted) setModels({ state: 'failed', list: [] });
+        if (!controller.signal.aborted)
+          setModels({ state: 'failed', list: [] });
       });
     return () => controller.abort();
   }, [values.vehicleMake, values.vehicleYear]);
@@ -347,7 +398,9 @@ export default function BookingForm({
       controller.abort();
     };
   }, [draftReady, values.vinNumber]);
-  const hiddenStep = (name) => stepped && fieldSteps[name] !== step;
+  const hiddenStep = (name) =>
+    (stepped && fieldSteps[name] !== step) ||
+    (isEstimate && name !== 'serviceId' && name !== 'requestType');
   const focusField = (selector) =>
     setTimeout(() => formRef.current?.querySelector(selector)?.focus(), 0);
   const configured = isContactConfigured();
@@ -364,7 +417,7 @@ export default function BookingForm({
     }));
     setErrors((current) => {
       const next = { ...current };
-        delete next[name];
+      delete next[name];
       if (name.startsWith('vehicle')) delete next.vehicle;
       if (name === 'area') delete next.location;
       return next;
@@ -381,8 +434,8 @@ export default function BookingForm({
     .join(' ');
   const vehicleComplete = Boolean(
     values.vehicleYear &&
-      values.vehicleMake &&
-      (typeModel ? values.vehicleOther.trim() : values.vehicleModel),
+    values.vehicleMake &&
+    (typeModel ? values.vehicleOther.trim() : values.vehicleModel),
   );
   const areaText = values.area === OTHER ? '' : values.area;
   const locationText = [values.location.trim(), areaText]
@@ -423,7 +476,11 @@ export default function BookingForm({
     };
   };
   function validate(payload) {
-    const nextErrors = validateContactRequest(payload, Date.now(), slots.schedule);
+    const nextErrors = validateContactRequest(
+      payload,
+      Date.now(),
+      slots.schedule,
+    );
     if (!vehicleComplete)
       nextErrors.vehicle = makeIsOther
         ? 'Choose the year and type your make and model.'
@@ -450,7 +507,9 @@ export default function BookingForm({
       nextErrors.preferredDate = 'Choose today or a future date.';
     if (
       payload.preferredWindow &&
-      (slots.taken[payload.preferredDate] || []).includes(payload.preferredWindow)
+      (slots.taken[payload.preferredDate] || []).includes(
+        payload.preferredWindow,
+      )
     )
       nextErrors.preferredWindow = c.slotTaken;
     return nextErrors;
@@ -462,6 +521,7 @@ export default function BookingForm({
     );
   }
   function goToNextStep() {
+    if (isEstimate) return navigate('/instant-quote');
     const stepErrors = Object.fromEntries(
       Object.entries(validate(buildPayload())).filter(
         ([name]) => fieldSteps[name] === step,
@@ -486,6 +546,11 @@ export default function BookingForm({
   async function submit(e) {
     e.preventDefault();
     if (pendingRef.current) return;
+    // Instant estimate opens the Omega quoter page; nothing is sent from the form.
+    if (isEstimate) {
+      navigate('/instant-quote');
+      return;
+    }
     if (stepped && step < lastStep) {
       goToNextStep();
       return;
@@ -503,7 +568,10 @@ export default function BookingForm({
     setRequestError('');
     setStatus('submitting');
     try {
-      const result = await submitContactRequest({ ...payload, photos: photos.map((p) => p.dataUrl) });
+      const result = await submitContactRequest({
+        ...payload,
+        photos: photos.map((p) => p.dataUrl),
+      });
       setCopySent(result.copySent);
       setStatus('submitted');
       try {
@@ -596,7 +664,14 @@ export default function BookingForm({
   const selectField = (
     name,
     options,
-    { placeholder, hint, errorKey = name, showError = true, disabled = false, wide = false } = {},
+    {
+      placeholder,
+      hint,
+      errorKey = name,
+      showError = true,
+      disabled = false,
+      wide = false,
+    } = {},
   ) => {
     const invalid = Boolean(errors[errorKey]) && !values[name];
     const describedBy =
@@ -760,20 +835,33 @@ export default function BookingForm({
             <legend>
               {c.labels.requestType} <span aria-hidden="true">*</span>
             </legend>
-            {Object.entries(requestTypes).map(([id, label]) => (
-              <label key={id}>
-                <input
-                  type="radio"
-                  name="requestType"
-                  value={id}
-                  checked={values.requestType === id}
-                  onChange={update}
-                  required
-                  aria-invalid={Boolean(errors.requestType)}
-                />
-                <span>{label}</span>
-              </label>
-            ))}
+            {isEstimate && (
+              <p className="appt-urgent appt-quote estimate-hint">
+                {c.estimateHint}
+              </p>
+            )}
+            {/* Most common first; the instant estimate leaves the form, so it's last. */}
+            {[
+              'appointment',
+              'urgent',
+              'quotation',
+              'estimate',
+            ]
+              .map((id) => [id, c.typeLabels[id] || requestTypes[id]])
+              .map(([id, label]) => (
+                <label key={id}>
+                  <input
+                    type="radio"
+                    name="requestType"
+                    value={id}
+                    checked={values.requestType === id}
+                    onChange={update}
+                    required
+                    aria-invalid={Boolean(errors.requestType)}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
             {errors.requestType && (
               <small className="field-error" id={`${formId}-requestType-error`}>
                 {errors.requestType}
@@ -804,7 +892,10 @@ export default function BookingForm({
               ? 'Map pin coordinates are included. Add the street address or ZIP code to help us confirm your visit.'
               : c.locationHint,
           )}
-          <div className="form-field field-wide" hidden={hiddenStep('vinNumber')}>
+          <div
+            className="form-field field-wide"
+            hidden={hiddenStep('vinNumber')}
+          >
             <label htmlFor={`${formId}-vinNumber`}>
               {c.labels.vinNumber}
               <span aria-hidden="true"> *</span>
@@ -847,7 +938,11 @@ export default function BookingForm({
                 {year}
               </option>
             )),
-            { placeholder: c.selectYear, errorKey: 'vehicle', showError: false },
+            {
+              placeholder: c.selectYear,
+              errorKey: 'vehicle',
+              showError: false,
+            },
           )}
           {selectField(
             'vehicleMake',
@@ -859,7 +954,11 @@ export default function BookingForm({
               ))}
               <option value={OTHER_MAKE}>{c.otherMake}</option>
             </>,
-            { placeholder: c.selectMake, errorKey: 'vehicle', showError: false },
+            {
+              placeholder: c.selectMake,
+              errorKey: 'vehicle',
+              showError: false,
+            },
           )}
           {!makeIsOther &&
             selectField(
@@ -909,7 +1008,9 @@ export default function BookingForm({
                 maxLength={120}
                 value={values.vehicleOther}
                 onChange={update}
-                aria-invalid={Boolean(errors.vehicle) && !values.vehicleOther.trim()}
+                aria-invalid={
+                  Boolean(errors.vehicle) && !values.vehicleOther.trim()
+                }
                 aria-describedby={`${formId}-vehicleOther-hint${errors.vehicle ? ` ${formId}-vehicle-error` : ''}`}
               />
               <small id={`${formId}-vehicleOther-hint`}>
@@ -924,7 +1025,10 @@ export default function BookingForm({
           )}
           {field('plateNumber', 'text', true, c.plateHint)}
           {isGlass && (
-            <div className="form-field field-wide dmg-field" hidden={hiddenStep('damagedParts')}>
+            <div
+              className="form-field field-wide dmg-field"
+              hidden={hiddenStep('damagedParts')}
+            >
               <p className="photo-label" id={`${formId}-damage-label`}>
                 {c.labels.damagedParts}
                 <span className="label-optional"> (optional)</span>
@@ -936,9 +1040,13 @@ export default function BookingForm({
                 size={values.damageSize}
                 onChange={(patch) => setValues((v) => ({ ...v, ...patch }))}
               />
-              {(errors.damagedParts || errors.damageType || errors.damageSize) && (
+              {(errors.damagedParts ||
+                errors.damageType ||
+                errors.damageSize) && (
                 <small className="field-error" role="alert">
-                  {errors.damagedParts || errors.damageType || errors.damageSize}
+                  {errors.damagedParts ||
+                    errors.damageType ||
+                    errors.damageSize}
                 </small>
               )}
             </div>
@@ -957,7 +1065,9 @@ export default function BookingForm({
               value={values.heardFrom}
               onChange={update}
               aria-invalid={Boolean(errors.heardFrom)}
-              aria-describedby={errors.heardFrom ? `${formId}-heardFrom-error` : undefined}
+              aria-describedby={
+                errors.heardFrom ? `${formId}-heardFrom-error` : undefined
+              }
             >
               <option value="">{c.heardFromPlaceholder}</option>
               {Object.entries(heardFromOptions).map(([id, name]) => (
@@ -975,7 +1085,9 @@ export default function BookingForm({
           {heardFromNeedsDetail(values.heardFrom) && (
             <div className="form-field" hidden={hiddenStep('heardFromDetail')}>
               <label htmlFor={`${formId}-heardFromDetail`}>
-                {values.heardFrom === 'other' ? c.labels.heardFromOther : c.labels.heardFromReferral}
+                {values.heardFrom === 'other'
+                  ? c.labels.heardFromOther
+                  : c.labels.heardFromReferral}
                 {values.heardFrom === 'other' ? (
                   <span aria-hidden="true"> *</span>
                 ) : (
@@ -989,14 +1101,25 @@ export default function BookingForm({
                 required={values.heardFrom === 'other'}
                 autoComplete="off"
                 maxLength={120}
-                placeholder={values.heardFrom === 'other' ? c.heardFromOtherPlaceholder : c.heardFromReferralPlaceholder}
+                placeholder={
+                  values.heardFrom === 'other'
+                    ? c.heardFromOtherPlaceholder
+                    : c.heardFromReferralPlaceholder
+                }
                 value={values.heardFromDetail}
                 onChange={update}
                 aria-invalid={Boolean(errors.heardFromDetail)}
-                aria-describedby={errors.heardFromDetail ? `${formId}-heardFromDetail-error` : undefined}
+                aria-describedby={
+                  errors.heardFromDetail
+                    ? `${formId}-heardFromDetail-error`
+                    : undefined
+                }
               />
               {errors.heardFromDetail && (
-                <small className="field-error" id={`${formId}-heardFromDetail-error`}>
+                <small
+                  className="field-error"
+                  id={`${formId}-heardFromDetail-error`}
+                >
                   {errors.heardFromDetail}
                 </small>
               )}
@@ -1011,14 +1134,17 @@ export default function BookingForm({
               {needsSlot ? (
                 <span aria-hidden="true"> *</span>
               ) : (
-                !noCalendar && <span className="appt-optional"> (optional)</span>
+                !noCalendar && (
+                  <span className="appt-optional"> (optional)</span>
+                )
               )}
             </p>
             {isUrgent ? (
               <p className="appt-urgent">{c.urgentNote}</p>
             ) : isQuotation ? (
               <p className="appt-urgent appt-quote">
-                {c.quotationNote} <Link to="/instant-quote">{c.instantQuoteLink}</Link>
+                {c.quotationNote}{' '}
+                <Link to="/instant-quote">{c.instantQuoteLink}</Link>
               </p>
             ) : (
               <>
@@ -1031,11 +1157,14 @@ export default function BookingForm({
                   schedule={slots.schedule}
                   status={slots.state}
                   required={needsSlot}
-                  invalid={Boolean(errors.preferredWindow || errors.preferredDate)}
+                  invalid={Boolean(
+                    errors.preferredWindow || errors.preferredDate,
+                  )}
                   describedBy={[
                     `${formId}-slot-label`,
                     `${formId}-slot-hint`,
-                    (errors.preferredWindow || errors.preferredDate) && `${formId}-slot-error`,
+                    (errors.preferredWindow || errors.preferredDate) &&
+                      `${formId}-slot-error`,
                   ]
                     .filter(Boolean)
                     .join(' ')}
@@ -1043,11 +1172,16 @@ export default function BookingForm({
                 />
               </>
             )}
-            {!noCalendar && (errors.preferredWindow || errors.preferredDate) && (
-              <small className="field-error" id={`${formId}-slot-error`} role="alert">
-                {errors.preferredWindow || errors.preferredDate}
-              </small>
-            )}
+            {!noCalendar &&
+              (errors.preferredWindow || errors.preferredDate) && (
+                <small
+                  className="field-error"
+                  id={`${formId}-slot-error`}
+                  role="alert"
+                >
+                  {errors.preferredWindow || errors.preferredDate}
+                </small>
+              )}
           </div>
           <div className="form-field field-wide" hidden={hiddenStep('message')}>
             <label htmlFor={`${formId}-message`}>{c.labels.message}</label>
@@ -1070,9 +1204,16 @@ export default function BookingForm({
             )}
           </div>
           {estimate && (
-            <div className="form-field field-wide estimate-box" hidden={hiddenStep('photos')} aria-live="polite">
+            <div
+              className="form-field field-wide estimate-box"
+              hidden={hiddenStep('photos')}
+              aria-live="polite"
+            >
               <p className="estimate-title">
-                Estimated price <span>{rangeText(estimate.total.low, estimate.total.high)}</span>
+                Estimated price{' '}
+                <span>
+                  {rangeText(estimate.total.low, estimate.total.high)}
+                </span>
               </p>
               <ul>
                 {estimate.lines.map((line, i) => (
@@ -1084,14 +1225,19 @@ export default function BookingForm({
                 {estimate.tax.rate > 0 && (
                   <li>
                     <span>Tax ({estimate.tax.rate}%)</span>
-                    <span>{rangeText(estimate.tax.low, estimate.tax.high)}</span>
+                    <span>
+                      {rangeText(estimate.tax.low, estimate.tax.high)}
+                    </span>
                   </li>
                 )}
               </ul>
               <small>{c.estimateNote}</small>
             </div>
           )}
-          <div className="form-field field-wide photo-field" hidden={hiddenStep('photos')}>
+          <div
+            className="form-field field-wide photo-field"
+            hidden={hiddenStep('photos')}
+          >
             <p className="photo-label" id={`${formId}-photos-label`}>
               {c.labels.photos}
               <span className="label-optional"> (optional)</span>
@@ -1106,7 +1252,9 @@ export default function BookingForm({
                     type="button"
                     className="photo-remove"
                     aria-label={`Remove photo ${i + 1}`}
-                    onClick={() => setPhotos((list) => list.filter((p) => p.id !== photo.id))}
+                    onClick={() =>
+                      setPhotos((list) => list.filter((p) => p.id !== photo.id))
+                    }
                   >
                     <X size={16} aria-hidden="true" />
                   </button>
@@ -1123,13 +1271,31 @@ export default function BookingForm({
                     onChange={addPhotos}
                     aria-describedby={`${formId}-photos-label ${formId}-photos-hint${errors.photos ? ` ${formId}-photos-error` : ''}`}
                   />
-                  {photoBusy ? <LoaderCircle className="spin" size={22} aria-hidden="true" /> : <Camera size={22} aria-hidden="true" />}
-                  <span>{photoBusy ? c.photoBusy : photos.length ? c.photoMore : c.photoAdd}</span>
+                  {photoBusy ? (
+                    <LoaderCircle
+                      className="spin"
+                      size={22}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Camera size={22} aria-hidden="true" />
+                  )}
+                  <span>
+                    {photoBusy
+                      ? c.photoBusy
+                      : photos.length
+                        ? c.photoMore
+                        : c.photoAdd}
+                  </span>
                 </label>
               )}
             </div>
             {errors.photos && (
-              <small className="field-error" id={`${formId}-photos-error`} role="alert">
+              <small
+                className="field-error"
+                id={`${formId}-photos-error`}
+                role="alert"
+              >
                 {errors.photos}
               </small>
             )}
@@ -1175,7 +1341,7 @@ export default function BookingForm({
               </button>
             )}
             <button className="button button-primary">
-              {c.next}
+              {isEstimate ? c.estimateGo : c.next}
               <ArrowUpRight size={18} />
             </button>
           </div>
@@ -1194,7 +1360,7 @@ export default function BookingForm({
             )}
             <button
               className="button button-primary form-submit"
-              disabled={!configured || status === 'submitting'}
+              disabled={(!configured && !isEstimate) || status === 'submitting'}
             >
               {status === 'submitting' ? (
                 <>
@@ -1203,7 +1369,7 @@ export default function BookingForm({
                 </>
               ) : (
                 <>
-                  {c.submit}
+                  {isEstimate ? c.estimateGo : c.submit}
                   <ArrowUpRight size={18} />
                 </>
               )}

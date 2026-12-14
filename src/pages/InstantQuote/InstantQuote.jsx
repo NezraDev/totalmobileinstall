@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { Phone } from 'lucide-react';
+import { ArrowUpRight, Phone } from 'lucide-react';
 import PageIntro from '../../components/ui/PageIntro';
 import PageMeta from '../../components/ui/PageMeta';
 import { data } from './data';
@@ -12,7 +12,11 @@ export default function InstantQuote() {
   useEffect(() => {
     // Omega asks the page to scroll back to the quoter when it moves between steps.
     const onMessage = (event) => {
-      if (event.origin !== data.quoterOrigin || event.source !== frameRef.current?.contentWindow) return;
+      if (
+        event.origin !== data.quoterOrigin ||
+        event.source !== frameRef.current?.contentWindow
+      )
+        return;
       if (event.data?.type === 'omega-webquoter-scroll-top')
         frameRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
@@ -32,9 +36,33 @@ export default function InstantQuote() {
             src={data.quoterUrl}
             loading="lazy"
           />
+          <div className="quote-card omega-next">
+            <h2>Happy with your estimate?</h2>
+            <p>
+              Book your mobile appointment, or ask our team for an exact quote.
+              Your estimate is confirmed before any work.
+            </p>
+            <div className="omega-actions">
+              <Link
+                className="button button-primary"
+                to="/book-service#type=appointment"
+              >
+                Book my appointment{' '}
+                <ArrowUpRight size={18} aria-hidden="true" />
+              </Link>
+              <Link
+                className="button button-secondary"
+                to="/book-service#type=quotation"
+              >
+                Get an exact quote
+              </Link>
+            </div>
+          </div>
           <p className="omega-note">
-            Prefer to talk it through? <a href={data.phoneHref}><Phone size={16} aria-hidden="true" /> Call {data.phone}</a>, or{' '}
-            <Link to="/book-service">send a service request</Link> and our team will get back to you.
+            Prefer to talk it through?{' '}
+            <a href={data.phoneHref}>
+              <Phone size={16} aria-hidden="true" /> Call {data.phone}
+            </a>
           </p>
         </div>
       </section>

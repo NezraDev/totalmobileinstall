@@ -62,6 +62,15 @@ export const formCopy = {
     'Pick a day, then a time window. We hold it for you and call to confirm. Times are New Orleans time.',
   quotationNote:
     'No need to pick a time yet. We’ll send your quotation breakdown first; if you’re happy with it, you can book your appointment from there.',
+  // Request types as shown on the form (emails and admin keep the longer names).
+  typeLabels: {
+    appointment: 'Book an appointment',
+    urgent: 'Urgent / rush service',
+    quotation: 'Exact quote from our team',
+    estimate: 'Instant estimate (online price tool)',
+  },
+  estimateGo: 'Get my instant estimate',
+  estimateHint: 'You’ll go to our instant quote tool to enter your vehicle and see a price. To book or get an exact quote from our team, choose another option.',
   instantQuoteLink: 'Want a price right now? Get an instant quote.',
   urgentNote:
     'Urgent requests skip the calendar. We’ll call you as soon as possible to arrange the visit.',

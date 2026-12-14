@@ -76,26 +76,35 @@ try {
   await form.getByRole('button', { name: 'Next', exact: true }).click();
   await form.locator('text=Choose where your damaged glass is.').waitFor();
   assert.match(await form.innerText(), /Step 1 of 3/, 'Stays on the damage step');
-  // Picture cards of the real car, with the model's credit (CC BY).
+  // Picture cards of a modern car (public-domain CC0 model: no credit line).
   assert.equal(await form.locator('.dmg-area img').count(), 4, 'Four car photos');
-  assert.match(await form.locator('.dmg-credit').innerText(), /by TopoSphere, CC BY 4\.0/, 'Photo credit shown (CC BY)');
-  // Rear marks the back glass; tapping its chip clears it.
+  // Nothing pops in: the damage questions below stay put whatever is tapped.
+  const typeTop = () => form.locator('.dmg-choice legend').first().evaluate((e) => Math.round(e.getBoundingClientRect().top + scrollY));
+  const before = await typeTop();
+  // Rear marks the back glass; tapping again clears it.
   await form.getByRole('button', { name: 'Rear', exact: true }).click();
-  assert.equal(await form.getByRole('button', { name: 'Back glass' }).getAttribute('aria-pressed'), 'true', 'Rear card marks the back glass');
-  await form.getByRole('button', { name: 'Back glass' }).click();
-  assert.equal(await form.getByRole('button', { name: 'Back glass' }).getAttribute('aria-pressed'), 'false', 'Tapping again clears it');
-  // Front marks the windshield; a side card shows only that side's glass (keyboard works too).
+  assert.equal(await form.getByRole('button', { name: 'Rear', exact: true }).getAttribute('aria-pressed'), 'true', 'Rear card marks the back glass');
+  await form.getByRole('button', { name: 'Rear', exact: true }).click();
+  assert.equal(await form.getByRole('button', { name: 'Rear', exact: true }).getAttribute('aria-pressed'), 'false', 'Tapping again clears it');
+  // Front marks the windshield.
   await form.getByRole('button', { name: 'Front', exact: true }).click();
-  assert.equal(await form.getByRole('button', { name: 'Windshield', exact: true }).getAttribute('aria-pressed'), 'true');
-  await form.getByRole('button', { name: 'Driver side', exact: true }).click();
+  assert.equal(await form.getByRole('button', { name: 'Front', exact: true }).getAttribute('aria-pressed'), 'true');
+  // A side card swaps the cards for that side's glass, in the same box (keyboard works too).
+  await form.getByRole('button', { name: /^Driver side/ }).click();
   assert.equal(await form.getByRole('button', { name: 'Passenger front window' }).count(), 0, 'Only driver-side glass shown');
+  assert.ok(Math.abs((await typeTop()) - before) <= 4, 'The page below does not jump');
   await form.getByRole('button', { name: 'Driver front window' }).focus();
   await page.keyboard.press('Enter');
-  assert.match(await form.locator('.dmg-summary').innerText(), /Damaged: Windshield, Driver front window/);
+  assert.equal(await form.getByRole('button', { name: 'Driver front window' }).getAttribute('aria-pressed'), 'true');
+  await form.getByRole('button', { name: 'Done' }).click();
+  assert.match(await form.getByRole('button', { name: /^Driver side/ }).innerText(), /1 selected/, 'The side card shows its count');
+  assert.ok(Math.abs((await typeTop()) - before) <= 4, 'Still no jump after Done');
+  // Size waits for chip or crack, but is always on screen.
+  assert.equal(await form.locator('input[name$="-size"]').first().isDisabled(), true);
   await form.locator('label.dmg-pill:has-text("Crack")').click();
   await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').click();
   await form.locator('label.dmg-pill:has-text("Shattered or broken")').click();
-  assert.equal(await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').count(), 0, 'No size for shattered glass');
+  assert.equal(await form.locator('input[name$="-size"]').first().isDisabled(), true, 'No size for shattered glass');
   await form.locator('label.dmg-pill:has-text("Crack")').click();
   await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').click();
 
@@ -292,6 +301,9 @@ try {
 
   // The form on Home has the same 3 steps; "Other / not listed" make on its vehicle step.
   await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+  // Start fresh: a kept draft would reopen the form at its saved step.
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload({ waitUntil: 'networkidle' });
   assert.match(await form.innerText(), /Step 1 of 3/, 'Home form is stepped too');
   await form.getByLabel('Service needed').selectOption('windshield-repair');
   await form.getByRole('button', { name: 'Front', exact: true }).click();
@@ -371,7 +383,7 @@ try {
     await est.close();
   }
 
-  // Phones: stacked picture cards and the glass list for one side.
+  // Phones: stacked picture cards, a side's glass in the same box, then all glass.
   {
     const flat = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await flat.route('**/api/availability**', (route) => route.fulfill({ json: { taken: {}, live: true } }));
@@ -383,11 +395,15 @@ try {
     await ff.getByLabel('Service needed').selectOption('car-window-replacement');
     // Step 1 on a phone: stacked picture cards. Front marks the windshield, a side shows only its glass.
     await ff.getByRole('button', { name: 'Front', exact: true }).click();
-    assert.equal(await ff.getByRole('button', { name: 'Windshield', exact: true }).getAttribute('aria-pressed'), 'true', 'Front card marks the windshield');
-    await ff.getByRole('button', { name: 'Passenger side', exact: true }).click();
+    assert.equal(await ff.getByRole('button', { name: 'Front', exact: true }).getAttribute('aria-pressed'), 'true', 'Front card marks the windshield');
+    await ff.getByRole('button', { name: /^Passenger side/ }).click();
     assert.equal(await ff.getByRole('button', { name: 'Driver front window' }).count(), 0, 'Only passenger glass shown');
     await ff.getByRole('button', { name: 'Passenger rear window' }).click();
-    assert.match(await ff.locator('.dmg-summary').innerText(), /Passenger rear window/);
+    await ff.getByRole('button', { name: 'Done' }).click();
+    // "See all glass" lists every piece in the same box.
+    await ff.getByRole('button', { name: /See all glass/ }).click();
+    assert.equal(await ff.locator('.dmg-panel-list button').count(), 11, 'All glass listed');
+    await ff.getByRole('button', { name: 'Done' }).click();
     // The cards are stacked one per row on a phone.
     const [c1, c2] = await ff.locator('.dmg-area').evaluateAll((cards) => cards.slice(0, 2).map((c) => c.getBoundingClientRect().top));
     assert.ok(c2 > c1 + 50, 'Cards stack on phones');

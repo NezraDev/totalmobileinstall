@@ -1,16 +1,17 @@
-import { Fragment, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   DAMAGE_SIZES,
   DAMAGE_TYPES,
   GLASS_PARTS,
-  partLabel,
   readParts,
 } from '../../content/damage';
 
-// Which glass is damaged: four large picture cards (front, rear and each side of
-// the car), then the glass on that side, then chip / crack / shattered and a size.
+// Which glass is damaged, without anything popping in or pushing the page:
+// - Front and Rear cards select their one piece of glass (tap again to undo).
+// - A side card swaps the cards, in the same box and at the same height, for
+//   that side's windows; Done brings the cards back.
+// - Chip / crack / shattered and the size are always shown underneath.
 // Every choice is a real button, so it works with a keyboard and screen readers.
-// The picture cards: where on the car is the damage?
 const AREAS = [
   { id: 'front', label: 'Front', parts: ['windshield'] },
   { id: 'back', label: 'Rear', parts: ['back_glass'] },
@@ -31,19 +32,13 @@ const AREAS = [
   },
 ];
 
-// Photos of one real-looking car, rendered from a CC BY 3D model (credited below the cards).
+// Photos of one modern sedan, rendered from a free CC0 model ("Four-Door Fastback
+// Sedan" from mint.gg, public domain: no credit needed), one per card.
 const AREA_PHOTOS = {
-  front: { src: '/images/damage/front.webp', width: 341, height: 249 },
-  back: { src: '/images/damage/rear.webp', width: 344, height: 257 },
-  driver: { src: '/images/damage/driver.webp', width: 682, height: 214 },
-  passenger: { src: '/images/damage/passenger.webp', width: 682, height: 214 },
-};
-const PHOTO_CREDIT = {
-  title: 'A Red Mid-sized Four-door Sedan, 1990s To Early 2000s',
-  author: 'TopoSphere',
-  url: 'https://www.sloyd.ai/free-3d-models/model/a-red-mid-sized-four-door-sedan-1990s-to-early-2000s-04dtwkw5',
-  license: 'CC BY 4.0',
-  licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+  front: { src: '/images/damage/front.webp', width: 400, height: 263 },
+  back: { src: '/images/damage/rear.webp', width: 400, height: 281 },
+  driver: { src: '/images/damage/driver.webp', width: 720, height: 220 },
+  passenger: { src: '/images/damage/passenger.webp', width: 720, height: 220 },
 };
 
 export default function DamagePicker({
@@ -59,180 +54,178 @@ export default function DamagePicker({
     const next = parts.includes(part)
       ? parts.filter((p) => p !== part)
       : [...parts, part];
-    // Keep a fixed order so the summary reads front to back.
+    // Keep a fixed order so emails and admin read front to back.
     onChange({
       damagedParts: GLASS_PARTS.map((g) => g.id)
         .filter((p) => next.includes(p))
         .join(','),
     });
   };
-  const [area, setArea] = useState(null);
-  // The full glass list (sunroof, mirrors), when no card fits.
-  const [allGlass, setAllGlass] = useState(false);
-  const chooseArea = (next) => {
-    setArea(next.id);
-    setAllGlass(false);
-    // Front and back have one piece of glass: choosing the card marks it.
-    if (next.parts.length === 1 && !parts.includes(next.parts[0]))
-      toggle(next.parts[0]);
+  // null: the four cards. 'driver' / 'passenger' / 'all': a list of glass in their place.
+  const [panel, setPanel] = useState(null);
+  // The panel keeps the cards' height, so the page below never jumps.
+  const boxRef = useRef(null);
+  const [boxHeight, setBoxHeight] = useState(0);
+  const openPanel = (name) => {
+    setBoxHeight(boxRef.current?.offsetHeight || 0);
+    setPanel(name);
   };
-  const shownParts = area
-    ? AREAS.find((a) => a.id === area).parts
-    : GLASS_PARTS.map((g) => g.id);
-  // The windows to pick from: under the tapped card, or the full list.
-  const glassChoice = (
-    <fieldset className="dmg-choice">
-      <legend>
-        {area
-          ? `${AREAS.find((a) => a.id === area).label} glass`
-          : 'Damaged glass'}
-      </legend>
-      <div className="dmg-pills dmg-parts">
-        {GLASS_PARTS.filter((part) => shownParts.includes(part.id)).map(
-          (part) => (
-            <button
-              key={part.id}
-              type="button"
-              className={`dmg-chip${parts.includes(part.id) ? ' is-on' : ''}`}
-              aria-pressed={parts.includes(part.id)}
-              onClick={() => toggle(part.id)}
-            >
-              {part.label}
-            </button>
-          ),
-        )}
-      </div>
-    </fieldset>
-  );
+  const closePanel = () => {
+    setPanel(null);
+    // Back to the cards: keep the box in view.
+    requestAnimationFrame(() =>
+      boxRef.current?.querySelector('button')?.focus({ preventScroll: true }),
+    );
+  };
+  const chooseArea = (area) => {
+    if (area.parts.length === 1) toggle(area.parts[0]);
+    else openPanel(area.id);
+  };
+  const panelArea = AREAS.find((a) => a.id === panel);
+  const panelParts = panelArea ? panelArea.parts : GLASS_PARTS.map((g) => g.id);
+  const sizeOn = type === 'chip' || type === 'crack';
 
   return (
     <div className="dmg" id={id}>
-      <div className={`dmg-areas-wrap${invalid ? ' is-invalid' : ''}`}>
-        <div className="dmg-areas" role="group" aria-label="Where on the car">
-          {AREAS.map((a) => {
-            const marked = a.parts.some((p) => parts.includes(p));
-            return (
-              <Fragment key={a.id}>
+      <div
+        ref={boxRef}
+        className={`dmg-areas-wrap${invalid ? ' is-invalid' : ''}`}
+        style={panel && boxHeight ? { minHeight: boxHeight } : undefined}
+      >
+        {!panel ? (
+          <>
+            <div
+              className="dmg-areas"
+              role="group"
+              aria-label="Where on the car"
+            >
+              {AREAS.map((a) => {
+                const count = a.parts.filter((p) => parts.includes(p)).length;
+                const single = a.parts.length === 1;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    className={`dmg-area${count ? ' is-marked' : ''}`}
+                    aria-pressed={single ? count > 0 : undefined}
+                    onClick={() => chooseArea(a)}
+                  >
+                    {count > 0 && (
+                      <span className="dmg-area-badge" aria-hidden="true">
+                        {single ? '✓' : `${count} selected`}
+                      </span>
+                    )}
+                    <img
+                      className="dmg-area-photo"
+                      src={AREA_PHOTOS[a.id].src}
+                      width={AREA_PHOTOS[a.id].width}
+                      height={AREA_PHOTOS[a.id].height}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <span>
+                      {a.label}
+                      {!single && count > 0 && (
+                        <span className="sr-only">{`, ${count} selected`}</span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              className="dmg-all"
+              onClick={() => openPanel('all')}
+            >
+              Sunroof, mirror or not sure? See all glass
+            </button>
+          </>
+        ) : (
+          <div className="dmg-panel">
+            <p className="dmg-panel-title">
+              {panelArea
+                ? `Which glass on the ${panelArea.label.toLowerCase()}?`
+                : 'Which glass is damaged?'}
+            </p>
+            <div
+              className={`dmg-panel-list${panelArea ? '' : ' is-all'}`}
+              role="group"
+              aria-label={panelArea ? `${panelArea.label} glass` : 'All glass'}
+            >
+              {GLASS_PARTS.filter((g) => panelParts.includes(g.id)).map((g) => (
                 <button
+                  key={g.id}
                   type="button"
-                  className={`dmg-area${area === a.id ? ' is-active' : ''}${marked ? ' is-marked' : ''}`}
-                  aria-pressed={area === a.id}
-                  onClick={() => chooseArea(a)}
+                  className={`dmg-chip dmg-row${parts.includes(g.id) ? ' is-on' : ''}`}
+                  aria-pressed={parts.includes(g.id)}
+                  onClick={() => toggle(g.id)}
                 >
-                  <img
-                    className="dmg-area-photo"
-                    src={AREA_PHOTOS[a.id].src}
-                    width={AREA_PHOTOS[a.id].width}
-                    height={AREA_PHOTOS[a.id].height}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                  />
-                  <span>{a.label}</span>
+                  {g.label}
                 </button>
-                {area === a.id && (
-                  <div className="dmg-inline">{glassChoice}</div>
-                )}
-              </Fragment>
-            );
-          })}
-        </div>
-        <p className="dmg-credit">
-          Car images: “
-          <a href={PHOTO_CREDIT.url} target="_blank" rel="noopener noreferrer">
-            {PHOTO_CREDIT.title}
-          </a>
-          ” by {PHOTO_CREDIT.author},{' '}
-          <a
-            href={PHOTO_CREDIT.licenseUrl}
-            target="_blank"
-            rel="noopener noreferrer license"
-          >
-            {PHOTO_CREDIT.license}
-          </a>
-          .
-        </p>
-      </div>
-      <div className="dmg-details">
-        {!area && (allGlass || parts.length > 0) && glassChoice}
-        {!allGlass && (
-          <button
-            type="button"
-            className="dmg-all"
-            onClick={() => {
-              setArea(null);
-              setAllGlass(true);
-            }}
-          >
-            Sunroof, mirror or not sure? See all glass
-          </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="button dmg-done"
+              onClick={closePanel}
+            >
+              Done
+            </button>
+          </div>
         )}
-        <p className="dmg-summary" aria-live="polite">
-          {parts.length ? (
-            <>
-              <strong>Damaged:</strong> {parts.map(partLabel).join(', ')}.{' '}
-              <button
-                type="button"
-                className="appt-clear"
-                onClick={() =>
-                  onChange({ damagedParts: '', damageType: '', damageSize: '' })
+      </div>
+      <fieldset className="dmg-choice">
+        <legend>What does the damage look like?</legend>
+        <div className="dmg-pills">
+          {DAMAGE_TYPES.map((t) => (
+            <label
+              key={t.id}
+              className={`dmg-pill${type === t.id ? ' is-on' : ''}`}
+            >
+              <input
+                type="radio"
+                name={`${id}-type`}
+                value={t.id}
+                checked={type === t.id}
+                onChange={() =>
+                  onChange({
+                    damageType: t.id,
+                    ...(t.id === 'shattered' ? { damageSize: '' } : {}),
+                  })
                 }
-              >
-                Clear
-              </button>
-            </>
-          ) : null}
-        </p>
-        {parts.length > 0 && (
-          <fieldset className="dmg-choice">
-            <legend>What does the damage look like?</legend>
-            <div className="dmg-pills">
-              {DAMAGE_TYPES.map((t) => (
-                <label
-                  key={t.id}
-                  className={`dmg-pill${type === t.id ? ' is-on' : ''}`}
-                >
-                  <input
-                    type="radio"
-                    name={`${id}-type`}
-                    value={t.id}
-                    checked={type === t.id}
-                    onChange={() =>
-                      onChange({
-                        damageType: t.id,
-                        ...(t.id === 'shattered' ? { damageSize: '' } : {}),
-                      })
-                    }
-                  />
-                  {t.label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        )}
-        {parts.length > 0 && (type === 'chip' || type === 'crack') && (
-          <fieldset className="dmg-choice">
-            <legend>About how big?</legend>
-            <div className="dmg-pills">
-              {DAMAGE_SIZES.map((s) => (
-                <label
-                  key={s.id}
-                  className={`dmg-pill${size === s.id ? ' is-on' : ''}`}
-                >
-                  <input
-                    type="radio"
-                    name={`${id}-size`}
-                    value={s.id}
-                    checked={size === s.id}
-                    onChange={() => onChange({ damageSize: s.id })}
-                  />
-                  {s.label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        )}
-      </div>
+              />
+              {t.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="dmg-choice" disabled={!sizeOn}>
+        <legend>
+          About how big?
+          {!sizeOn && (
+            <span className="dmg-size-hint"> (for a chip or crack)</span>
+          )}
+        </legend>
+        <div className="dmg-pills">
+          {DAMAGE_SIZES.map((s) => (
+            <label
+              key={s.id}
+              className={`dmg-pill${sizeOn && size === s.id ? ' is-on' : ''}`}
+            >
+              <input
+                type="radio"
+                name={`${id}-size`}
+                value={s.id}
+                checked={sizeOn && size === s.id}
+                onChange={() => onChange({ damageSize: s.id })}
+              />
+              {s.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
     </div>
   );
 }

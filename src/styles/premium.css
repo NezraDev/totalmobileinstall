@@ -1591,3 +1591,98 @@ body:has(.request-section .booking-form-wrap) .tmi-chat-launcher {
   height: 1px;
   background: var(--line);
 }
+
+/* Damage step: nothing pops in. Selected cards get a badge; a side card swaps
+   the cards for its windows in the same box. */
+.dmg-area {
+  position: relative;
+}
+
+.dmg-area-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  min-width: 26px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--red);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.dmg-area.is-marked {
+  border-color: var(--red);
+  box-shadow: inset 0 0 0 1px var(--red);
+  background: #fff7f7;
+  color: var(--ink);
+}
+
+.dmg-panel {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.dmg-panel-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.dmg-panel-list {
+  display: grid;
+  gap: 10px;
+}
+
+.dmg-row {
+  min-height: 52px;
+  border-radius: 8px;
+  font-size: 15px;
+  text-align: left;
+  padding-inline: 16px;
+}
+
+.dmg-done {
+  justify-self: stretch;
+  min-height: 50px;
+  border: 1px solid var(--royal);
+  background: white;
+  color: var(--blue);
+}
+
+.dmg-choice:disabled {
+  opacity: 0.45;
+}
+
+.dmg-size-hint {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+@media (min-width: 641px) {
+  /* Two columns, so a side's glass fits in the 2×2 cards' space. */
+  .dmg-panel-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* All glass (11 pieces): more columns and shorter buttons, so it fits the cards' space. */
+.dmg-panel-list.is-all {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dmg-panel-list.is-all .dmg-row {
+  min-height: 46px;
+  padding-inline: 12px;
+  font-size: 14px;
+}
+
+@media (min-width: 641px) {
+  .dmg-panel-list.is-all {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

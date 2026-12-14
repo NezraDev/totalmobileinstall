@@ -14,7 +14,7 @@ import { loadSchedule } from './schedule.mjs';
 import { RESEND_FROM, TEAM_TO } from './contact.mjs';
 import { findService } from '../src/content/services.js';
 import { isRealDate, windowOpen, windowText, HOLDING_STATUSES } from '../src/content/schedule.js';
-import { longDay } from './appointmentEmail.mjs';
+import { buildTimeHeldEmail, emailShell, facts, longDay, button, receipt, usd, UNAVAILABLE_REASONS } from './appointmentEmail.mjs';
 
 export const QUOTE_LINK_DAYS = 30;
 export const QUOTE_LIMITS = Object.freeze({ items: 20, label: 120, note: 1000, maxCents: 10_000_000 });
@@ -26,8 +26,9 @@ const sign = (secret, body) => createHmac('sha256', secret).update(body).digest(
 /** A new version for each sent quote; the link names it, so resending replaces old links. */
 export const newQuoteVersion = () => randomBytes(9).toString('base64url');
 
-export function createQuoteToken({ secret, id, version, now = Date.now() }) {
-  const body = b64(JSON.stringify({ i: id, v: version, e: now + QUOTE_LINK_DAYS * DAY_MS }));
+/** kind 'q' books from a quote; 'r' picks a new time after we had to move an appointment. */
+export function createQuoteToken({ secret, id, version, kind = 'q', now = Date.now() }) {
+  const body = b64(JSON.stringify({ i: id, v: version, e: now + QUOTE_LINK_DAYS * DAY_MS, ...(kind === 'r' ? { k: 'r' } : {}) }));
   return `${body}.${sign(secret, body)}`;
 }
 
@@ -40,9 +41,9 @@ export function readQuoteToken({ secret, token, now = Date.now() }) {
   const given = Buffer.from(mac);
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
   try {
-    const { i, v, e } = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    const { i, v, e, k } = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
     if (typeof i !== 'string' || typeof v !== 'string' || !Number.isFinite(e)) return null;
-    return { id: i, version: v, expired: now > e };
+    return { id: i, version: v, kind: k === 'r' ? 'rebook' : 'quote', expired: now > e };
   } catch {
     return null;
   }
@@ -79,9 +80,11 @@ export function checkQuote(raw) {
 }
 
 /** What the booking page needs: no phone, email or team notes. */
-function publicQuote(row, status, schedule) {
+function publicQuote(row, status, schedule, kind = 'quote') {
   return {
     status,
+    kind,
+    ...(kind === 'rebook' ? { reason: UNAVAILABLE_REASONS[row.rebook_reason] ?? row.rebook_reason ?? '' } : {}),
     firstName: String(row.full_name || '').trim().split(/\s+/)[0] || '',
     service: findService(row.service_id)?.name || row.service_id,
     vehicle: row.vehicle,
@@ -112,12 +115,12 @@ export function createQuoteHandler({ env = process.env, db = createDb(env), now 
     return entry.count > 60;
   };
 
-  async function tellTeam(row, schedule) {
+  async function tellTeam(row, schedule, adminBase, rebook = false) {
     if (!env.RESEND_API_KEY) return;
     const when = `${longDay(row.preferred_date)}, ${windowText(row.preferred_window, schedule)}`;
     const service = findService(row.service_id)?.name || row.service_id;
     const text = [
-      `${row.full_name} accepted their quote (${money(row.quote?.total_cents || 0)}) and picked a time.`,
+      rebook ? `${row.full_name} picked a new time after their appointment was moved.` : `${row.full_name} accepted their quote (${money(row.quote?.total_cents || 0)}) and picked a time.`,
       `When: ${when}`,
       `Service: ${service}`,
       `Vehicle: ${row.vehicle}`,
@@ -134,13 +137,51 @@ export function createQuoteHandler({ env = process.env, db = createDb(env), now 
           from: RESEND_FROM,
           to: TEAM_TO,
           reply_to: row.email,
-          subject: `Quote accepted: ${row.full_name}, ${when}`,
+          subject: `${rebook ? 'New time picked' : 'Quote accepted'}: ${row.full_name}, ${when}`,
           text,
+          html: emailShell({
+            eyebrow: rebook ? 'New time picked' : 'Quote accepted',
+            heading: rebook ? `${row.full_name} picked a new time` : `${row.full_name} booked from their quote`,
+            intro: 'The time below is held. Confirm it in admin to send the customer their confirmation.',
+            body: [
+              facts('Appointment', [
+                { label: 'When', value: when },
+                { label: 'Service', value: service },
+                { label: 'Vehicle', value: row.vehicle },
+                { label: 'Location', value: row.location },
+                { label: 'Phone', value: row.phone, href: `tel:${String(row.phone).replace(/[^\d+]/g, '')}` },
+              ]),
+              rebook || !row.quote ? '' : receipt({
+                kind: 'Accepted quote',
+                lines: (row.quote?.items || []).map((it) => ({ label: it.label, amount: usd(it.cents) })),
+                total: usd(row.quote?.total_cents || 0),
+              }),
+            ].join('\n'),
+            action: button('Open in admin', `${adminBase}/admin/request/${row.id}`),
+            help: false,
+            footerPlace: 'New Orleans, LA',
+          }),
         }),
       });
       if (!response.ok) throw new Error(`Resend status ${response.status}`);
     } catch (error) {
       console.error('[quote] Team email failed', { errorType: error?.name || 'unknown' });
+    }
+  }
+
+  // The customer's own receipt that the time is held (never blocks the booking).
+  async function tellCustomer(row, schedule, rebook) {
+    if (!env.RESEND_API_KEY || !row.email) return;
+    try {
+      const response = await send('https://api.resend.com/emails', {
+        method: 'POST',
+        signal: AbortSignal.timeout(10000),
+        headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: RESEND_FROM, to: [row.email], ...buildTimeHeldEmail({ row, schedule, rebook }) }),
+      });
+      if (!response.ok) throw new Error(`Resend status ${response.status}`);
+    } catch (error) {
+      console.error('[quote] Customer email failed', { errorType: error?.name || 'unknown' });
     }
   }
 
@@ -174,11 +215,22 @@ export function createQuoteHandler({ env = process.env, db = createDb(env), now 
     });
     if (!token) return reply(404, { status: 'invalid', error: 'This booking link isn’t valid. Please call us.' });
     const [row] = await db.select('requests', { id: `eq.${token.id}` }, { limit: 1 });
-    if (!row?.quote) return reply(404, { status: 'invalid', error: 'This booking link isn’t valid. Please call us.' });
+    const rebook = token.kind === 'rebook';
+    if (!row || (!rebook && !row.quote)) return reply(404, { status: 'invalid', error: 'This booking link isn’t valid. Please call us.' });
     const schedule = await loadSchedule(db);
 
-    // Where this quote stands, newest rules first.
-    const status = row.quote_accepted_at
+    // Where this link stands, newest rules first.
+    const status = rebook
+      ? row.rebook_v !== token.version
+        ? 'replaced'
+        : row.preferred_window && HOLDING_STATUSES.includes(row.status)
+          ? 'booked'
+          : token.expired
+            ? 'expired'
+            : !HOLDING_STATUSES.includes(row.status)
+              ? 'closed'
+              : 'open'
+      : row.quote_accepted_at
       ? 'booked'
       : row.quote.v !== token.version
         ? 'replaced'
@@ -187,11 +239,11 @@ export function createQuoteHandler({ env = process.env, db = createDb(env), now 
           : !HOLDING_STATUSES.includes(row.status) || row.request_type !== 'quotation'
             ? 'closed'
             : 'open';
-    if (path === '/api/quote') return reply(200, publicQuote(row, status, schedule));
+    if (path === '/api/quote') return reply(200, publicQuote(row, status, schedule, token.kind));
 
     const messages = {
-      booked: 'You’ve already booked a time for this quote. Call us if you need to change it.',
-      replaced: 'We sent you an updated quote. Please use the link in the newest email.',
+      booked: rebook ? 'You’ve already picked a new time. Call us if you need to change it.' : 'You’ve already booked a time for this quote. Call us if you need to change it.',
+      replaced: rebook ? 'This link was replaced. Please use the link in our newest email.' : 'We sent you an updated quote. Please use the link in the newest email.',
       expired: 'This booking link has expired. Please call us and we’ll set up your appointment.',
       closed: 'This quote is no longer open for booking. Please call us.',
     };
@@ -202,24 +254,31 @@ export function createQuoteHandler({ env = process.env, db = createDb(env), now 
       return reply(422, { error: 'That time isn’t available. Choose another day or window.', fieldErrors: { preferredWindow: 'Choose an open day and time window.' } });
     let updated;
     try {
-      [updated] = await db.update(
-        'requests',
-        { id: `eq.${row.id}`, quote_accepted_at: 'is.null' },
-        {
-          request_type: 'appointment',
-          preferred_date: date,
-          preferred_window: windowId,
-          status: 'new',
-          quote_accepted_at: new Date(now()).toISOString(),
-        },
-      );
+      [updated] = rebook
+        ? await db.update(
+            'requests',
+            { id: `eq.${row.id}`, rebook_v: `eq.${token.version}`, preferred_window: 'is.null' },
+            { preferred_date: date, preferred_window: windowId, status: 'contacted' },
+          )
+        : await db.update(
+            'requests',
+            { id: `eq.${row.id}`, quote_accepted_at: 'is.null' },
+            {
+              request_type: 'appointment',
+              preferred_date: date,
+              preferred_window: windowId,
+              status: 'new',
+              quote_accepted_at: new Date(now()).toISOString(),
+            },
+          );
     } catch (error) {
       if (error?.status === 409)
         return reply(409, { status: 'taken', error: 'Someone just took that time. Choose another window.', fieldErrors: { preferredWindow: 'Someone just took that time. Choose another window.' } });
       throw error;
     }
     if (!updated) return reply(409, { status: 'booked', error: messages.booked });
-    await tellTeam(updated, schedule);
-    return reply(200, publicQuote(updated, 'booked', schedule));
+    await tellTeam(updated, schedule, String(env.ADMIN_BASE_URL || url.origin).replace(/\/+$/, ''), rebook);
+    await tellCustomer(updated, schedule, rebook);
+    return reply(200, publicQuote(updated, 'booked', schedule, token.kind));
   };
 }

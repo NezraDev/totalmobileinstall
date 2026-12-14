@@ -109,7 +109,7 @@ export default function BookAppointment() {
           {quote.state === 'loading' && (
             <p className="quote-status" role="status">
               <LoaderCircle className="spin" size={20} aria-hidden="true" />{' '}
-              Loading your quote…
+              Loading…
             </p>
           )}
 
@@ -140,35 +140,55 @@ export default function BookAppointment() {
             </div>
           )}
 
+          {quote.state === 'open' && quote.kind === 'rebook' && (
+            <div className="quote-card">
+              <h2>
+                {quote.firstName
+                  ? `${quote.firstName}, we’re sorry for the change`
+                  : 'We’re sorry for the change'}
+              </h2>
+              <p className="quote-meta">
+                {quote.service} · {quote.vehicle}
+              </p>
+              <p>
+                We can no longer keep your earlier appointment.
+                {quote.reason ? ` ${quote.reason}` : ''} Please pick any open
+                time below and our team will confirm it with you.
+              </p>
+            </div>
+          )}
+
           {quote.state === 'open' && (
             <>
-              <div className="quote-card">
-                <h2>
-                  {quote.firstName
-                    ? `${quote.firstName}, here’s your quote`
-                    : 'Your quote'}
-                </h2>
-                <p className="quote-meta">
-                  {quote.service} · {quote.vehicle}
-                </p>
-                <table className="quote-table">
-                  <tbody>
-                    {quote.items.map((item, i) => (
-                      <tr key={i}>
-                        <td>{item.label}</td>
-                        <td>{item.amount}</td>
+              {quote.kind !== 'rebook' && (
+                <div className="quote-card">
+                  <h2>
+                    {quote.firstName
+                      ? `${quote.firstName}, here’s your quote`
+                      : 'Your quote'}
+                  </h2>
+                  <p className="quote-meta">
+                    {quote.service} · {quote.vehicle}
+                  </p>
+                  <table className="quote-table">
+                    <tbody>
+                      {quote.items.map((item, i) => (
+                        <tr key={i}>
+                          <td>{item.label}</td>
+                          <td>{item.amount}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr>
+                        <th scope="row">Total</th>
+                        <td>{quote.total}</td>
                       </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <th scope="row">Total</th>
-                      <td>{quote.total}</td>
-                    </tr>
-                  </tfoot>
-                </table>
-                {quote.note && <p className="quote-note">{quote.note}</p>}
-              </div>
+                    </tfoot>
+                  </table>
+                  {quote.note && <p className="quote-note">{quote.note}</p>}
+                </div>
+              )}
 
               <div className="quote-card">
                 <h2 id="quote-pick">Pick a day and time</h2>

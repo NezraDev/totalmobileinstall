@@ -4,7 +4,7 @@
 // booked time: reminder_sent_for remembers "date|window", so a request moved to
 // a new day gets a new reminder, and running twice never sends twice.
 import { addDays, centralNow } from '../src/content/schedule.js';
-import { buildAppointmentEmail, buildQuoteFollowUpEmail } from './appointmentEmail.mjs';
+import { buildAppointmentEmail, buildQuoteFollowUpEmail, buildReviewEmail } from './appointmentEmail.mjs';
 import { createQuoteToken } from './quote.mjs';
 import { loadSchedule } from './schedule.mjs';
 import { loadTechnicians, technicianNames } from './technicians.mjs';
@@ -68,4 +68,62 @@ export async function sendQuoteFollowUps({ db, sendMail, now = Date.now(), secre
     }
   }
   return { sent, failed };
+}
+
+export const QUOTE_EXPIRY_DAYS = 30;
+
+/**
+ * Daily status housekeeping, so the team doesn't move cards by hand:
+ *  - a Booked appointment whose day has passed becomes Done, and the customer
+ *    gets the review email (once);
+ *  - an appointment that was never confirmed and whose day has passed becomes Done;
+ *  - a quote nobody booked within 30 days (its link has expired) becomes Done.
+ * Each automatic close adds a line to the team notes saying why.
+ */
+export async function updateStatuses({ db, sendMail, now = Date.now() }) {
+  if (!db) return { done: 0, missed: 0, expired: 0, reviews: 0 };
+  const today = centralNow(now).date;
+  const stamp = new Date(now).toISOString();
+  const note = (row, text) => [row.notes, `[Auto ${today}] ${text}`].filter(Boolean).join('\n').slice(-2000);
+  const team = await loadTechnicians(db);
+  let done = 0;
+  let missed = 0;
+  let expired = 0;
+  let reviews = 0;
+
+  for (const row of await db.select('requests', { status: 'eq.booked', preferred_date: `lt.${today}` })) {
+    const patch = { status: 'closed', notes: note(row, 'Marked Done: the appointment day has passed.') };
+    if (sendMail && row.email && !row.review_sent_at) {
+      try {
+        await sendMail({ to: row.email, ...buildReviewEmail({ row, technicians: technicianNames(row.technician_ids, team) }) });
+        patch.review_sent_at = stamp;
+        reviews += 1;
+      } catch (error) {
+        console.error('[status] Review email failed', { errorType: error?.name || 'unknown' });
+      }
+    }
+    await db.update('requests', { id: `eq.${row.id}` }, patch);
+    done += 1;
+  }
+
+  for (const status of ['new', 'contacted']) {
+    for (const row of await db.select('requests', { status: `eq.${status}`, request_type: 'eq.appointment', preferred_date: `lt.${today}` })) {
+      await db.update('requests', { id: `eq.${row.id}` }, { status: 'closed', notes: note(row, 'Closed: the requested day passed without a confirmation.') });
+      missed += 1;
+    }
+  }
+
+  const tooOld = new Date(now - QUOTE_EXPIRY_DAYS * 86_400_000).toISOString();
+  const quotes = await db.select('requests', {
+    request_type: 'eq.quotation',
+    quote_accepted_at: 'is.null',
+    quote_declined_at: 'is.null',
+    quote_sent_at: `lt.${tooOld}`,
+  });
+  for (const row of quotes) {
+    if (!['new', 'contacted'].includes(row.status)) continue;
+    await db.update('requests', { id: `eq.${row.id}` }, { status: 'closed', notes: note(row, `Closed: the quote wasn't booked within ${QUOTE_EXPIRY_DAYS} days.`) });
+    expired += 1;
+  }
+  return { done, missed, expired, reviews };
 }

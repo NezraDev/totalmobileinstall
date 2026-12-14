@@ -97,10 +97,16 @@ try {
   await boss.waitForSelector('#drawer[open] >> text=Midday (10 AM–1 PM)');
   assert.equal(await boss.textContent('#drawer-title'), 'Casey Appointment');
   assert.equal(await boss.isVisible('#p-calendar'), true, 'Still on the Calendar underneath');
-  for (const heading of ['Job', 'Customer', 'Status', 'Technicians']) await boss.locator(`#drawer h3:text-is("${heading}")`).waitFor();
+  for (const heading of ['Details', 'Status', 'Technicians (required to confirm)', 'Activity']) await boss.locator(`#drawer h3:text-is("${heading}")`).waitFor();
 
   // Appointment actions in the request: confirm (emails), change time, then cancel.
   const sentBefore = mails.length;
+  // A technician is required first.
+  await boss.click('#drawer button:has-text("Confirm & email")');
+  await boss.waitForSelector('#drawer [role=alert] >> text=Assign a technician before confirming the appointment.');
+  assert.equal(await boss.isVisible('#confirm[open]'), false, 'No confirmation without a technician');
+  await boss.click('#drawer label:has-text("Kentrell Foster")');
+  await boss.waitForSelector('#toasts >> text=Assigned Kentrell Foster to Casey Appointment');
   await boss.click('#drawer button:has-text("Confirm & email")');
   await boss.click('#confirm-ok');
   await boss.waitForSelector('#toasts >> text=Confirmation emailed to casey@example.test');

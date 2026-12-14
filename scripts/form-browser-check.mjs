@@ -192,8 +192,11 @@ try {
   assert.equal(sent.length, 1);
   assert.equal(sent[0].vehicle, '2021 Honda Accord');
   assert.equal(sent[0].location, '123 Veterans Blvd, Metairie');
-  assert.match(sent[0].message, /VIN Number: 1HGCV1F34MA000000/);
-  assert.match(sent[0].message, /Camera features from VIN: Lane departure warning/);
+  // VIN, plate and camera features are their own fields, never mixed into the message.
+  assert.equal(sent[0].vinNumber, '1HGCV1F34MA000000');
+  assert.equal(sent[0].plateNumber, 'ABC123');
+  assert.match(sent[0].cameraFeatures, /Lane departure warning/);
+  assert.doesNotMatch(sent[0].message || '', /VIN|Plate|Camera features/);
   assert.equal(sent[0].preferredDate, day);
   assert.equal(sent[0].preferredWindow, '1000-1300');
   assert.equal(sent[0].heardFrom, 'referral');

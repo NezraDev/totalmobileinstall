@@ -441,21 +441,17 @@ export default function BookingForm({
   const locationText = [values.location.trim(), areaText]
     .filter(Boolean)
     .join(', ');
-  const cameraNote =
+  // VIN, plate and camera features go as their own fields, never inside the message.
+  const cameraFeatures =
     vinCheck.state === 'found' && vinCheck.cameraFeatures?.length
-      ? `Camera features from VIN: ${vinCheck.cameraFeatures.join(', ')} (ADAS calibration may be needed)`
+      ? vinCheck.cameraFeatures.join(', ')
       : '';
-  const vehicleIdentifiers = [
-    values.vinNumber.trim() && `VIN Number: ${values.vinNumber.trim()}`,
-    values.plateNumber.trim() && `Plate No.: ${values.plateNumber.trim()}`,
-    cameraNote,
-  ]
-    .filter(Boolean)
-    .join('\n');
-  const messageMaxLength =
-    3000 - (vehicleIdentifiers.length + (vehicleIdentifiers ? 2 : 0));
+  const messageMaxLength = 3000;
   const buildPayload = () => {
-    const { vinNumber, plateNumber, ...payload } = values;
+    const payload = { ...values };
+    payload.vinNumber = values.vinNumber.trim();
+    payload.plateNumber = values.plateNumber.trim();
+    payload.cameraFeatures = cameraFeatures;
     payload.vehicle = vehicleComplete ? vehicleText : '';
     payload.location = values.location.trim() ? locationText : '';
     // The detail only goes with Referral or Other.
@@ -466,14 +462,7 @@ export default function BookingForm({
       payload.preferredDate = '';
       payload.preferredWindow = '';
     }
-    // Include identifiers through the existing message field without changing
-    // the working email client, endpoint, or sender configuration.
-    return {
-      ...payload,
-      message: [vehicleIdentifiers, values.message]
-        .filter(Boolean)
-        .join('\n\n'),
-    };
+    return payload;
   };
   function validate(payload) {
     const nextErrors = validateContactRequest(
@@ -841,12 +830,7 @@ export default function BookingForm({
               </p>
             )}
             {/* Most common first; the instant estimate leaves the form, so it's last. */}
-            {[
-              'appointment',
-              'urgent',
-              'quotation',
-              'estimate',
-            ]
+            {['appointment', 'urgent', 'quotation', 'estimate']
               .map((id) => [id, c.typeLabels[id] || requestTypes[id]])
               .map(([id, label]) => (
                 <label key={id}>

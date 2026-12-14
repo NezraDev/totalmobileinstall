@@ -103,6 +103,9 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
           damage_type: values.damageType || null,
           damage_size: values.damageSize || null,
           vehicle_make: values.vehicleMake || null,
+          vin_number: values.vinNumber || null,
+          plate_number: values.plateNumber || null,
+          camera_features: values.cameraFeatures || null,
           ...extra,
         })
       ).id;

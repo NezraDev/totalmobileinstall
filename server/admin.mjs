@@ -23,9 +23,9 @@ import {
   windowTime,
 } from '../src/content/schedule.js';
 import { loadSchedule, saveSchedule } from './schedule.mjs';
-import { buildAppointmentEmail, buildQuoteEmail, buildReviewEmail } from './appointmentEmail.mjs';
+import { buildAppointmentEmail, buildQuoteEmail, buildRebookEmail, buildReviewEmail, UNAVAILABLE_REASONS, button as emailButton, emailShell, para as emailPara } from './appointmentEmail.mjs';
 import { checkQuote, createQuoteToken, newQuoteVersion } from './quote.mjs';
-import { sendQuoteFollowUps, sendReminders, slotOf } from './reminders.mjs';
+import { sendQuoteFollowUps, sendReminders, slotOf, updateStatuses } from './reminders.mjs';
 import {
   DEFAULT_TECHNICIANS,
   TECHNICIAN_LIMITS,
@@ -120,13 +120,22 @@ function mailTemplate({ heading, lines, code, link, linkLabel }) {
   const text = [heading, '', ...lines, code ? `\nCode: ${code}` : '', link ? `\n${linkLabel}: ${link}` : '']
     .filter((l) => l !== '')
     .join('\n');
-  const html = `<div style="font-family:Segoe UI,Helvetica,Arial,sans-serif;max-width:520px;color:#0b1033">
-<h1 style="font-size:20px;color:#011a82">${escapeHtml(heading)}</h1>
-${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('')}
-${code ? `<p style="font-size:28px;font-weight:700;letter-spacing:6px">${escapeHtml(code)}</p>` : ''}
-${link ? `<p><a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 20px;background:#d30103;color:#fff;text-decoration:none;border-radius:3px;font-weight:700">${escapeHtml(linkLabel)}</a></p>` : ''}
-<p style="color:#5b6385;font-size:13px">${escapeHtml(business.name)} admin. If you didn't expect this email, you can ignore it.</p>
-</div>`;
+  // The same premium layout as the customer emails.
+  const [intro = '', ...rest] = lines;
+  const html = emailShell({
+    eyebrow: 'Team account',
+    heading,
+    intro,
+    body: [
+      ...rest.map((l) => emailPara(l)),
+      code
+        ? `<tr><td class="px" style="padding:24px 40px 0;"><span style="display:inline-block;padding:14px 24px;background:#f6f8fc;border:1px dashed #c9d0e0;border-radius:12px;font:700 30px/36px Poppins,'Segoe UI',Helvetica,Arial,sans-serif;letter-spacing:8px;color:#010b3d;">${escapeHtml(code)}</span></td></tr>`
+        : '',
+    ].join('\n'),
+    action: link ? emailButton(linkLabel, link) : '',
+    help: false,
+    footnote: `${business.name} admin. If you didn't expect this email, you can ignore it.`,
+  });
   return { text, html };
 }
 
@@ -736,8 +745,13 @@ export function createAdminHandler({
           if (!ids || ids.length > TECHNICIAN_LIMITS.perRequest || !ids.every(allowed))
             throw new HttpError(400, 'Choose technicians from the team list.');
           patch.technician_ids = ids;
+          // Assigning someone to a new request means the team is on it.
+          if (ids.length && before.status === 'new' && body.status === undefined) patch.status = 'contacted';
         }
         if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to update.');
+        // Confirming emails the customer their technician, so someone must be assigned first.
+        if (patch.status === 'booked' && before.status !== 'booked' && slotOf(before) && !(patch.technician_ids || before.technician_ids || []).length)
+          throw new HttpError(400, 'Assign a technician before confirming the appointment.');
         let row;
         try {
           [row] = await db.update('requests', filter, patch);
@@ -845,7 +859,7 @@ export function createAdminHandler({
     }
 
     // Appointment actions from the request detail: move to a new time, or cancel.
-    const apptMatch = path.match(/^\/api\/admin\/requests\/([^/]+)\/(reschedule|cancel)$/);
+    const apptMatch = path.match(/^\/api\/admin\/requests\/([^/]+)\/(reschedule|cancel|unavailable)$/);
     if (apptMatch && method === 'POST') {
       need('requests.edit');
       if (!UUID.test(apptMatch[1])) throw new HttpError(400, 'Bad id.');
@@ -880,6 +894,42 @@ export function createAdminHandler({
         return json(200, { row: shapeRequest(row, schedule, team), emailed });
       }
 
+      // The time can't happen after all (an emergency, sick technician, weather…):
+      // free the window, say sorry, and send a private link to pick a new time.
+      if (apptMatch[2] === 'unavailable') {
+        if (!slotOf(before)) throw new HttpError(400, 'This request has no appointment time.');
+        const preset = UNAVAILABLE_REASONS[body.reason] ?? null;
+        if (preset === null) throw new HttpError(400, 'Choose a reason.');
+        // The team's own words, shown to the customer after the chosen reason.
+        const note = String(body.note ?? '').replace(/\s+/g, ' ').trim();
+        if (note.length > 300) throw new HttpError(400, 'Keep the note to 300 characters.');
+        if (body.reason === 'other' && !note) throw new HttpError(400, 'Write the reason the customer will see.');
+        const reason = [preset, note].filter(Boolean).join(' ');
+        if (!env.ACTION_TOKEN_SECRET || !linkBase) throw new HttpError(503, 'Booking links are not set up yet.');
+        const version = newQuoteVersion();
+        let [row] = await db.update('requests', filter, {
+          preferred_window: null,
+          status: 'contacted',
+          confirmed_slot: null,
+          reminder_sent_for: null,
+          rebook_v: version,
+          rebook_reason: reason,
+          rebook_sent_at: new Date(now()).toISOString(),
+        });
+        const link = `${linkBase}/book-appointment?t=${createQuoteToken({ secret: env.ACTION_TOKEN_SECRET, id: before.id, version, kind: 'r', now: now() })}`;
+        let emailed = 'off';
+        if (sendMail && before.email) {
+          try {
+            await sendMail({ to: before.email, ...buildRebookEmail({ row: before, schedule, reason, link }) });
+            emailed = 'sent';
+          } catch (error) {
+            console.error('[admin] Rebook email failed', { errorType: error?.name || 'unknown' });
+            emailed = 'failed';
+          }
+        }
+        return json(200, { row: shapeRequest(row, schedule, team), emailed, link });
+      }
+
       // Cancel: close the request (frees the window) and tell the customer.
       if (!slotOf(before)) throw new HttpError(400, 'This request has no appointment time to cancel.');
       const [row] = await db.update('requests', filter, { status: 'closed' });
@@ -893,7 +943,8 @@ export function createAdminHandler({
       if (!sendMail) throw new HttpError(503, 'Email sending is not set up yet.');
       const reminders = await sendReminders({ db, sendMail, now: now() });
       const followUps = await sendQuoteFollowUps({ db, sendMail, now: now(), secret: env.ACTION_TOKEN_SECRET, base: linkBase });
-      return json(200, { ...reminders, followUps });
+      const statuses = await updateStatuses({ db, sendMail, now: now() });
+      return json(200, { ...reminders, followUps, statuses });
     }
 
     if (path === '/api/admin/team' && method === 'GET') {

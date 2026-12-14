@@ -646,6 +646,14 @@ const contactRequest = (body = valid) =>
   const id = await db.insertRequest({ requestType: 'appointment', fullName: 'Robin Park', phone: '5045550123', email: 'robin@example.test', serviceId: 'windshield-repair', vehicle: '2020 Honda Civic', location: '70119', preferredDate: later, preferredWindow: '0700-1000' });
   const other = await db.insertRequest({ requestType: 'appointment', fullName: 'Kai Lee', phone: '5045550124', email: 'kai@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: '70119', preferredDate: later, preferredWindow: '1000-1300' });
 
+  // A technician is required before confirming.
+  const noTech = await patch(id, { status: 'booked' });
+  assert.equal(noTech.status, 400);
+  assert.match((await noTech.json()).error, /Assign a technician/);
+  assert.equal(mails.length, 0, 'No confirmation without a technician');
+  await db.updateRequest(id, { technician_ids: ['kentrell-foster'] });
+  await db.updateRequest(other, { technician_ids: ['kentrell-foster'] });
+
   // Marking Booked confirms it, once per time.
   const confirmed = await (await patch(id, { status: 'booked' })).json();
   assert.equal(confirmed.emailed, 'sent');
@@ -1124,4 +1132,86 @@ const contactRequest = (body = valid) =>
   assert.equal(fill.lines.length, 2);
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians, quotations, review requests, quote follow-ups, request links, damage photos, technician accounts, the damage picker and the price book.');
+// 17. Statuses change by themselves.
+{
+  const { updateStatuses } = await import('../server/reminders.mjs');
+  const db = fakeDb();
+  const mails = [];
+  const today = centralNow().date;
+  const yesterday = addDays(today, -1);
+  const add = async (fields, patch) => {
+    const id = await db.insertRequest({ requestType: 'appointment', fullName: 'Auto Test', phone: '5045550180', email: 'auto@example.test', serviceId: 'windshield-repair', vehicle: 'x', location: 'x', ...fields });
+    await db.updateRequest(id, patch);
+    return id;
+  };
+  const finished = await add({ preferredDate: yesterday, preferredWindow: '0700-1000' }, { status: 'booked', technician_ids: ['calvin-washington'] });
+  const missed = await add({ preferredDate: yesterday, preferredWindow: '1000-1300' }, { status: 'contacted' });
+  const upcoming = await add({ preferredDate: addDays(today, 3), preferredWindow: '0700-1000' }, { status: 'booked' });
+  const oldQuote = await add({ requestType: 'quotation' }, { status: 'contacted', quote_sent_at: new Date(Date.now() - 31 * 864e5).toISOString(), quote: { total_cents: 100 } });
+  const freshQuote = await add({ requestType: 'quotation' }, { status: 'contacted', quote_sent_at: new Date(Date.now() - 5 * 864e5).toISOString(), quote: { total_cents: 100 } });
+  const result = await updateStatuses({ db, sendMail: async (m) => mails.push(m) });
+  assert.deepEqual(result, { done: 1, missed: 1, expired: 1, reviews: 1 });
+  const get = (id) => db.rows.find((r) => r.id === id);
+  assert.equal(get(finished).status, 'closed');
+  assert.ok(get(finished).review_sent_at, 'Review email sent for the finished job');
+  assert.match(mails[0].text, /Calvin Washington/);
+  assert.match(get(finished).notes, /\[Auto .*\] Marked Done/);
+  assert.equal(get(missed).status, 'closed');
+  assert.match(get(missed).notes, /without a confirmation/);
+  assert.equal(get(upcoming).status, 'booked', 'Future appointments untouched');
+  assert.equal(get(oldQuote).status, 'closed');
+  assert.equal(get(freshQuote).status, 'contacted', 'Recent quotes untouched');
+  assert.deepEqual(await updateStatuses({ db, sendMail: async (m) => mails.push(m) }), { done: 0, missed: 0, expired: 0, reviews: 0 }, 'Runs safely twice');
+
+  // Assigning a technician to a New request moves it to Contacted.
+  const env = { SUPERADMIN_EMAIL: 'auto@example.test', ADMIN_PASSWORD: 'automatic status 1' };
+  const admin = createAdminHandler({ env, db, sendMail: async () => {} });
+  const call = (path, init = {}) => admin(new Request(`https://site.test${path}`, { ...init, headers: { Origin: 'https://site.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), '10.1.1.1');
+  const login = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: env.SUPERADMIN_EMAIL, password: env.ADMIN_PASSWORD }) });
+  const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
+  const fresh = await add({}, {});
+  const assigned = await (await call(`/api/admin/requests/${fresh}`, { method: 'PATCH', headers, body: JSON.stringify({ technicians: ['kentrell-foster'] }) })).json();
+  assert.equal(assigned.row.status, 'contacted');
+}
+
+// 18. Time no longer available: free it, apologise, customer picks a new time.
+{
+  const { createQuoteHandler } = await import('../server/quote.mjs');
+  const db = fakeDb();
+  const mails = [];
+  const env = { SUPERADMIN_EMAIL: 'rebook@example.test', ADMIN_PASSWORD: 'rebook password 1', ACTION_TOKEN_SECRET: 'rebook-secret' };
+  const admin = createAdminHandler({ env, db, sendMail: async (m) => mails.push(m) });
+  const call = (path, init = {}) => admin(new Request(`https://site.test${path}`, { ...init, headers: { Origin: 'https://site.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), '10.2.2.2');
+  const login = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: env.SUPERADMIN_EMAIL, password: env.ADMIN_PASSWORD }) });
+  const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
+  let day = addDays(centralNow().date, 3);
+  while (!dateOpen(day)) day = addDays(day, 1);
+  const id = await db.insertRequest({ requestType: 'appointment', fullName: 'Remy Hale', phone: '5045550170', email: 'remy@example.test', serviceId: 'windshield-repair', vehicle: '2019 Ford F-150', location: 'Metairie', preferredDate: day, preferredWindow: '0700-1000' });
+  await db.updateRequest(id, { status: 'booked', technician_ids: ['kentrell-foster'], confirmed_slot: `${day}|0700-1000` });
+  const post = (body) => call(`/api/admin/requests/${id}/unavailable`, { method: 'POST', headers, body: JSON.stringify(body) });
+  assert.equal((await post({ reason: 'nonsense' })).status, 400, 'Known reasons only');
+  assert.equal((await post({ reason: 'other' })).status, 400, 'Other needs a written reason');
+  const res = await (await post({ reason: 'emergency', note: 'We will prioritize your new time.' })).json();
+  assert.equal(res.emailed, 'sent');
+  assert.equal(res.row.preferred_window, null, 'The window is freed');
+  assert.equal(res.row.status, 'contacted');
+  assert.match(mails[0].subject, /move your appointment/);
+  assert.match(mails[0].text, /urgent job came up.*We will prioritize your new time\./);
+  assert.match(mails[0].html, /Choose a new time/);
+  const t = new URL(res.link).searchParams.get('t');
+
+  const quoteApi = createQuoteHandler({ env, db, send: async () => new Response('{}') });
+  const q = (path, init) => quoteApi(new Request(`https://site.test${path}`, init));
+  const shown = await (await q(`/api/quote?t=${encodeURIComponent(t)}`)).json();
+  assert.equal(shown.status, 'open');
+  assert.equal(shown.kind, 'rebook');
+  assert.match(shown.reason, /urgent job/);
+  const booked = await q('/api/quote/book', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t, date: day, window: '1300-1700' }) });
+  assert.equal(booked.status, 200);
+  const row = db.rows.find((r) => r.id === id);
+  assert.equal(row.preferred_window, '1300-1700');
+  assert.equal(row.status, 'contacted', 'The team confirms the new time');
+  assert.equal((await (await q(`/api/quote?t=${encodeURIComponent(t)}`)).json()).status, 'booked', 'One use');
+}
+
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians, quotations, review requests, quote follow-ups, request links, damage photos, technician accounts, the damage picker, the price book, automatic statuses and moving an appointment that cannot be kept.');

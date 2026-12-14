@@ -300,7 +300,16 @@ export function createContactHandler({
     }
     const savedReply = () =>
       reply(202, { accepted: true, requestId: savedId, copySent: false });
-    const email = buildRequestEmail({ values, service, receivedAt: now(), schedule, photoCount: photos.list.length, estimate });
+    const email = buildRequestEmail({
+      values,
+      service,
+      receivedAt: now(),
+      schedule,
+      photoCount: photos.list.length,
+      estimate,
+      // Straight to the request in admin, when it was saved.
+      adminUrl: savedId ? `${String(env.ADMIN_BASE_URL || requestOrigin).replace(/\/+$/, '')}/admin/request/${savedId}` : '',
+    });
     // Stable for identical submissions within a 15-minute window; provider deduplicates retries.
     const idempotencyKey = createHash('sha256')
       .update(JSON.stringify(values) + Math.floor(now() / 900000))
@@ -365,6 +374,7 @@ export function createContactHandler({
                   values,
                   service,
                   schedule,
+                  estimate,
                   actionLinks: Object.fromEntries(
                     Object.keys(requestActions).map((action) => [
                       action,

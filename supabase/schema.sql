@@ -92,6 +92,14 @@ alter table requests add column if not exists quote_accepted_at timestamptz;
 -- Quote declined by the customer; the one follow-up for an unbooked quote; the review request after a job.
 alter table requests add column if not exists quote_declined_at timestamptz;
 alter table requests add column if not exists quote_followup_at timestamptz;
+-- When the team can't keep a time (emergency etc.): the customer's private link to pick a new one.
+alter table requests add column if not exists rebook_v text;
+-- VIN, plate number and VIN camera features, kept apart from the customer's message.
+alter table requests add column if not exists vin_number text;
+alter table requests add column if not exists plate_number text;
+alter table requests add column if not exists camera_features text;
+alter table requests add column if not exists rebook_reason text;
+alter table requests add column if not exists rebook_sent_at timestamptz;
 alter table requests add column if not exists review_sent_at timestamptz;
 -- Damage photos sent with the request: paths in the private request-photos bucket.
 alter table requests add column if not exists photos text[] not null default '{}';

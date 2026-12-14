@@ -106,3 +106,7 @@
     @apply font-display tracking-tight text-balance;
   }
 }
+
+/* Settings menu */
+.set-link { @apply min-h-10 shrink-0 snap-start rounded-lg px-3 py-2 text-left text-sm font-medium whitespace-nowrap text-ink-2 transition-colors hover:bg-white hover:text-navy focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy; }
+.set-link[aria-current='true'] { @apply bg-white font-semibold text-navy shadow-sm ring-1 ring-line; }

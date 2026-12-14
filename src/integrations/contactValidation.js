@@ -42,6 +42,10 @@ export const limits = {
   damageSize: 20,
   // The make on its own, for matching the owner's price book.
   vehicleMake: 60,
+  // Kept apart from the message so the team sees them clearly.
+  vinNumber: 17,
+  plateNumber: 12,
+  cameraFeatures: 200,
   website: 200,
 };
 
@@ -51,6 +55,8 @@ export function normalizedPayload(payload = {}) {
   );
   // A page loaded before the service rename can still submit an old ID.
   values.serviceId = currentServiceId(values.serviceId);
+  values.vinNumber = values.vinNumber.toUpperCase().replace(/\s+/g, '');
+  values.plateNumber = values.plateNumber.toUpperCase();
   // Urgent requests are handled as soon as possible and quotations are booked
   // after the customer agrees to the quote, so neither holds a calendar time.
   if (values.requestType === 'urgent' || values.requestType === 'quotation') {

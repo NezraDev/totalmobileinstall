@@ -36,6 +36,10 @@ import {
   technicianNames,
 } from './technicians.mjs';
 import { PHOTO_BUCKET } from './photos.mjs';
+import { loadPriceBook, savePriceBook } from './pricing.mjs';
+import { checkPriceBook, estimateFor } from '../src/content/pricing.js';
+import { GLASS_PARTS, damageText } from '../src/content/damage.js';
+import { services as SERVICE_LIST } from '../src/content/services.js';
 
 export const PERMISSIONS = [
   'requests.view',
@@ -341,6 +345,7 @@ export function createAdminHandler({
     technician_names: technicianNames(row.technician_ids, team),
     quote_link: quoteLink(row),
     photo_count: Array.isArray(row.photos) ? row.photos.length : 0,
+    damage_text: damageText({ damagedParts: row.damaged_parts || [], damageType: row.damage_type, damageSize: row.damage_size }) || null,
   });
 
   /**
@@ -484,7 +489,7 @@ export function createAdminHandler({
     };
     // What a technician sees of a job: no quote, prices or marketing answers.
     const forTech = (shaped) => {
-      const { quote, quote_link, heard_from, heard_from_detail, ...rest } = shaped;
+      const { quote, quote_link, heard_from, heard_from_detail, estimate, ...rest } = shaped;
       return rest;
     };
 
@@ -560,6 +565,17 @@ export function createAdminHandler({
       return json(200, { ok: true, signedOut: removed.length });
     }
 
+    // Price lines for one request, to fill in its quote (the estimate saved with it, or a fresh one).
+    const estMatch = path.match(/^\/api\/admin\/requests\/([^/]+)\/estimate$/);
+    if (estMatch && method === 'GET') {
+      need('requests.edit');
+      if (!UUID.test(estMatch[1])) throw new HttpError(400, 'Bad id.');
+      const [row] = await db.select('requests', { id: `eq.${estMatch[1]}` }, { limit: 1 });
+      if (!row) return json(404, { error: 'Not found.' });
+      const fresh = estimateFor(await loadPriceBook(db), { serviceId: row.service_id, parts: row.damaged_parts || [], make: row.vehicle_make || '' });
+      return json(200, { estimate: fresh || row.estimate || null });
+    }
+
     // A request's photo, served to signed-in staff only (the storage bucket is private).
     const photoMatch = path.match(/^\/api\/admin\/requests\/([^/]+)\/photos\/([1-9])$/);
     if (photoMatch && method === 'GET') {
@@ -625,6 +641,24 @@ export function createAdminHandler({
       if (errors.length) return json(400, { error: errors[0], errors });
       await saveTechnicians(db, list, actor.id);
       return json(200, { technicians: list });
+    }
+
+    // The owner's price book: lines per service, glass part and make, plus tax and mobile fee.
+    if (path === '/api/admin/price-book' && method === 'GET') {
+      need('requests.view');
+      return json(200, {
+        book: await loadPriceBook(db),
+        services: SERVICE_LIST.filter((x) => !x.unavailable).map((x) => ({ id: x.id, name: x.name })),
+        parts: GLASS_PARTS,
+      });
+    }
+    if (path === '/api/admin/price-book' && method === 'PUT') {
+      need('schedule.manage');
+      const body = await readBody(request);
+      const { errors, book } = checkPriceBook(body.book, SERVICE_LIST.map((x) => x.id));
+      if (errors.length) return json(400, { error: errors[0], errors });
+      await savePriceBook(db, book, actor.id);
+      return json(200, { book });
     }
 
     // The owner's booking schedule: time windows, working days, notice and closed dates.

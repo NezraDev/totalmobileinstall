@@ -3081,3 +3081,284 @@ img.editorial-photo {
     transition: none;
   }
 }
+
+/* Damage picker (src/components/ui/DamagePicker.jsx). */
+.dmg {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  margin-top: 6px;
+}
+.dmg-car svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.dmg-body {
+  fill: #fff;
+  stroke: #9aa6c2;
+  stroke-width: 2;
+}
+.dmg-wheel {
+  fill: var(--ink);
+}
+.dmg-line {
+  fill: none;
+  stroke: #c9d1e3;
+  stroke-width: 2;
+}
+.dmg-dir,
+.dmg-side {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-anchor: middle;
+}
+.dmg-part {
+  fill: #d7e5f7;
+  stroke: var(--blue);
+  stroke-width: 1.5;
+  cursor: pointer;
+  transition: fill 0.15s;
+}
+.dmg-part:hover {
+  fill: #b5cdf0;
+}
+.dmg-part.is-on {
+  fill: var(--red);
+  stroke: #8f0002;
+}
+.dmg-part:focus-visible {
+  outline: none;
+  stroke: var(--royal);
+  stroke-width: 4;
+}
+.dmg-summary {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.dmg-choice {
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+}
+.dmg-choice legend {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #313d58;
+}
+.dmg-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.form-field label.dmg-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid #c3cbdc;
+  border-radius: 999px;
+  background: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.form-field label.dmg-pill input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.form-field label.dmg-pill.is-on {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+.form-field label.dmg-pill:has(input:focus-visible) {
+  box-shadow: 0 0 0 3px #011bca40;
+}
+/* The 3D car sits above the choices, full width. */
+.dmg:has(.dmg-3d-wrap) {
+  grid-template-columns: 1fr;
+}
+.dmg-3d-wrap {
+  min-width: 0;
+}
+.dmg3d {
+  position: relative;
+  height: clamp(240px, 46vw, 340px);
+  overflow: hidden;
+  border: 1px solid #dbe1ec;
+  border-radius: 3px;
+  background: radial-gradient(ellipse at 50% 35%, #ffffff 0%, #eef2fa 70%, #e3e9f5 100%);
+  touch-action: none;
+}
+.dmg3d canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+.dmg3d-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  color: var(--muted);
+}
+.dmg3d-hint {
+  min-height: 1.6em;
+  margin: 8px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--blue);
+  text-align: center;
+}
+.dmg3d-credit {
+  margin: 10px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: center;
+}
+.dmg3d-credit a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dmg-views {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.dmg-view {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid #c3cbdc;
+  border-radius: 999px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.dmg-view:hover:not(:disabled) {
+  border-color: var(--royal);
+  color: var(--royal);
+}
+.dmg-view:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.dmg-chip {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid #c3cbdc;
+  border-radius: 999px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.dmg-chip:hover {
+  border-color: var(--royal);
+}
+.dmg-chip.is-on {
+  border-color: var(--red);
+  background: var(--red);
+  color: #fff;
+}
+.dmg-view:focus-visible,
+.dmg-chip:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 3px #011bca40;
+}
+@media (max-width: 560px) {
+  .dmg {
+    grid-template-columns: 1fr;
+  }
+  .dmg-car {
+    max-width: 230px;
+    margin-inline: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dmg-part {
+    transition: none;
+  }
+}
+
+/* Estimated price on the last step of the form. */
+.estimate-box {
+  padding: 16px 18px;
+  border: 1px solid #c9d4ee;
+  border-radius: 3px;
+  background: #f5f8ff;
+}
+.estimate-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.estimate-title span {
+  font-size: 1.15rem;
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+}
+.estimate-box ul {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.estimate-box li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid #dfe6f5;
+  font-size: 14px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Omega EDI Web Quoter (src/pages/InstantQuote). */
+.omega-quoter {
+  display: block;
+  width: 100%;
+  max-width: 760px;
+  height: 800px;
+  margin-inline: auto;
+  border: 1px solid #dbe1ec;
+  border-radius: 3px;
+  background: #fff;
+}
+.omega-note {
+  text-align: center;
+  color: var(--muted);
+}
+.omega-note a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--blue);
+}
+.appt-quote a {
+  font-weight: 700;
+  color: var(--blue);
+}

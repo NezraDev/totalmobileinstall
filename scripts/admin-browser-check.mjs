@@ -282,6 +282,31 @@ try {
   await boss.locator('#tech-list input[aria-label="Sign-in email for Kentrell Foster"]').fill('kentrell@example.test');
   await boss.click('#tech-save');
   await boss.waitForSelector('#toasts >> text=Technicians saved');
+  // Price book: one line, then a quotation fills its quote from it.
+  await boss.waitForSelector('#price-rows >> text=No prices yet');
+  await boss.fill('#price-tax', '9.45');
+  await boss.click('#price-add');
+  await boss.selectOption('#price-rows select[aria-label="Line 1 service"]', 'windshield-replacement');
+  await boss.selectOption('#price-rows select[aria-label="Line 1 glass part"]', 'windshield');
+  await boss.fill('#price-rows input[aria-label="Line 1 description"]', 'Windshield, OEM-equivalent');
+  await boss.fill('#price-rows input[aria-label="Line 1 low price"]', '260');
+  await boss.fill('#price-rows input[aria-label="Line 1 high price"]', '340');
+  await boss.click('#price-save');
+  await boss.waitForSelector('#toasts >> text=Prices saved');
+  const priced = db.tables.site_settings.find((row) => row.key === 'price_book').value;
+  assert.deepEqual([priced.taxRate, priced.rows[0].low, priced.rows[0].high], [9.45, 26000, 34000]);
+  const pricedJob = await db.insertRequest({ requestType: 'quotation', fullName: 'Paige Price', phone: '5045550193', email: 'paige@example.test', serviceId: 'windshield-replacement', vehicle: '2020 Mazda 3', location: 'Algiers', damagedParts: 'windshield', damageType: 'crack', damageSize: 'large' });
+  await boss.goto(`${base}/admin/request/${pricedJob}`);
+  await boss.waitForSelector('#drawer[open] >> text=Windshield · Crack · Larger than a dollar bill');
+  await boss.click('#drawer button:has-text("Fill from price book")');
+  await boss.waitForSelector('#toasts >> text=Filled from the price book');
+  assert.equal(await boss.inputValue('#drawer input[aria-label="Line 1 description"]'), 'Windshield, OEM-equivalent');
+  assert.equal(await boss.inputValue('#drawer input[aria-label="Line 1 price in dollars"]'), '340.00');
+  assert.equal(await boss.inputValue('#drawer input[aria-label="Line 2 description"]'), 'Tax (9.45%)');
+  await boss.keyboard.press('Escape');
+  await boss.goto(`${base}/admin/settings`);
+  await boss.waitForSelector('#tech-list input');
+
   await db.insert('admin_users', { email: 'kentrell@example.test', password_hash: hashAdminPassword('kentrell password 1'), role: 'technician', permissions: ['jobs.own'] });
   const kentJob = await db.insertRequest({ requestType: 'appointment', fullName: 'Kay Kentrell', phone: '5045550192', email: 'kay@example.test', serviceId: 'windshield-repair', vehicle: '2016 Nissan Altima', location: 'Marrero', preferredDate: apptDay, preferredWindow: '1300-1700' });
   db.files.set(`${kentJob}/1.webp`, { bytes: Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(64)]), type: 'image/webp' });
@@ -357,7 +382,7 @@ try {
   await boss.click('#logout');
   await boss.click('#confirm-ok');
   await boss.waitForSelector('#v-login', { state: 'visible' });
-  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, board drag and drop, no Spam, top-bar calendar button, calendar, request side panel, appointment confirm/move/cancel, booking schedule settings, technicians, quotations, declined quotes, addresses without #, Jobs page, review request, technician accounts and sign-out.');
+  console.log('Admin browser check passed: sign-in, invite, email code, role-limited view, confirmed deactivation, board drag and drop, no Spam, top-bar calendar button, calendar, request side panel, appointment confirm/move/cancel, booking schedule settings, technicians, quotations, declined quotes, addresses without #, Jobs page, review request, technician accounts, price book and sign-out.');
 } finally {
   await browser.close();
   server.close();

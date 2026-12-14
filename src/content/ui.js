@@ -28,6 +28,7 @@ export const formCopy = {
     message: 'Anything else we should know? (optional)',
     heardFrom: 'How did you hear about us?',
     photos: 'Photos of the damage',
+    damagedParts: 'Where is the damage?',
     heardFromOther: 'Please specify',
     heardFromReferral: 'Who referred you?',
     website: 'Website',
@@ -61,12 +62,15 @@ export const formCopy = {
     'Pick a day, then a time window. We hold it for you and call to confirm. Times are New Orleans time.',
   quotationNote:
     'No need to pick a time yet. We’ll send your quotation breakdown first; if you’re happy with it, you can book your appointment from there.',
+  instantQuoteLink: 'Want a price right now? Get an instant quote.',
   urgentNote:
     'Urgent requests skip the calendar. We’ll call you as soon as possible to arrange the visit.',
   heardFromPlaceholder: 'Choose one',
   photoHint:
     'Up to 4 photos help us quote accurately. We shrink them on your device first, so they send quickly and use little data.',
   photoAdd: 'Add photos',
+  estimateNote:
+    'Estimate only, based on your vehicle and the damage you chose. Our team confirms the exact price before any work.',
   photoMore: 'Add another',
   photoBusy: 'Preparing…',
   photoTooMany: 'You can add up to 4 photos. We kept the first ones.',

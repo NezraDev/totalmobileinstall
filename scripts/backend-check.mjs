@@ -1049,4 +1049,79 @@ const contactRequest = (body = valid) =>
   assert.equal((await call('/api/admin/team/invites', { method: 'POST', headers: owner, body: JSON.stringify({ email: 'newtech@example.test', role: 'technician' }) })).status, 201, 'Technician is an invitable role');
 }
 
-console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians, quotations, review requests, quote follow-ups, request links, damage photos and technician accounts.');
+// 16. Damage picker, price book and estimates.
+{
+  const { createEstimateHandler } = await import('../server/estimate.mjs');
+  const { config: estimateConfig } = await import('../netlify/functions/estimate.mjs');
+  const { normalizedPayload } = await import('../src/integrations/contactValidation.js');
+  assert.deepEqual(estimateConfig.path, ['/api/estimate']);
+  const glass = { ...valid, serviceId: 'windshield-replacement', vehicleMake: 'Honda', damagedParts: 'windshield,driver_front', damageType: 'crack', damageSize: 'medium' };
+  assert.deepEqual(validateContactRequest(glass), {});
+  assert.ok(validateContactRequest({ ...glass, damagedParts: 'roof' }).damagedParts);
+  assert.ok(validateContactRequest({ ...glass, damageType: 'dent' }).damageType);
+  assert.equal(normalizedPayload({ ...glass, serviceId: 'mobile-detailing' }).damagedParts, '', 'Only for glass services');
+  assert.equal(normalizedPayload({ ...glass, damageType: 'shattered' }).damageSize, '', 'No size for shattered glass');
+
+  const db = fakeDb();
+  const estimate = createEstimateHandler({ env: { ALLOWED_ORIGINS: origin }, db });
+  const ask = async (body) => (await (await estimate(new Request('https://site.test/api/estimate', { method: 'POST', body: JSON.stringify(body) }), '9.9.9.9')).json()).estimate;
+  assert.equal(await ask({ serviceId: 'windshield-replacement', damagedParts: 'windshield' }), null, 'No prices yet: no estimate');
+
+  // The owner sets prices in admin.
+  const env = { SUPERADMIN_EMAIL: 'price@example.test', ADMIN_PASSWORD: 'price book 12345' };
+  const admin = createAdminHandler({ env, db, sendMail: async () => {} });
+  const call = (path, init = {}) =>
+    admin(new Request(`https://site.test${path}`, { ...init, headers: { Origin: 'https://site.test', 'Content-Type': 'application/json', ...(init.headers || {}) } }), '10.2.2.2');
+  const login = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: env.SUPERADMIN_EMAIL, password: env.ADMIN_PASSWORD }) });
+  const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
+  const put = (book) => call('/api/admin/price-book', { method: 'PUT', headers, body: JSON.stringify({ book }) });
+  const bad = await (await put({ taxRate: 50, rows: [{ serviceId: 'nope', label: '', low: 'x' }] })).json();
+  assert.ok(bad.errors.length >= 3);
+  const saved = await put({
+    taxRate: '9.45',
+    mobileFee: '0',
+    rows: [
+      { serviceId: 'windshield-replacement', part: 'windshield', label: 'Windshield, OEM-equivalent', low: '260', high: '340' },
+      { serviceId: 'windshield-replacement', part: 'windshield', make: 'Tesla', label: 'Windshield (Tesla)', low: '900', high: '1200' },
+      { serviceId: 'windshield-replacement', part: 'driver_front', label: 'Door glass', low: '180', high: '' },
+    ],
+  });
+  assert.equal(saved.status, 200);
+  const book = (await (await call('/api/admin/price-book', { headers })).json()).book;
+  assert.equal(book.rows[0].low, 26000);
+  assert.equal(book.rows[2].high, 18000, 'Empty high = same as low');
+
+  const est = await ask({ serviceId: 'windshield-replacement', damagedParts: 'windshield,driver_front', vehicleMake: 'Honda' });
+  assert.deepEqual(est.lines.map((l) => l.label), ['Windshield, OEM-equivalent (Windshield)', 'Door glass (Driver front window)']);
+  assert.deepEqual(est.total, { low: 26000 + 18000 + Math.round(44000 * 0.0945), high: 34000 + 18000 + Math.round(52000 * 0.0945) });
+  assert.equal((await ask({ serviceId: 'windshield-replacement', damagedParts: 'windshield', vehicleMake: 'TESLA' })).lines[0].low, 90000, 'Make-specific line wins');
+  assert.equal(await ask({ serviceId: 'windshield-replacement', damagedParts: 'windshield,sunroof' }), null, 'Every part must be priced');
+
+  // A request keeps its damage and the estimate shown; the team email lists both.
+  const sent = [];
+  const contact = createContactHandler({
+    env: { ALLOWED_ORIGINS: origin, RESEND_API_KEY: 'k', ACTION_TOKEN_SECRET: 'a' },
+    db,
+    send: async (_u, o) => {
+      sent.push(JSON.parse(o.body));
+      return Response.json({ id: 'resend-id' });
+    },
+    sendCopy: null,
+  });
+  assert.equal((await contact(contactRequest({ ...glass, email: 'glass@example.test' }))).status, 202);
+  const row = db.rows.find((x) => x.email === 'glass@example.test');
+  assert.deepEqual(row.damaged_parts, ['windshield', 'driver_front']);
+  assert.equal(row.damage_type, 'crack');
+  assert.equal(row.vehicle_make, 'Honda');
+  assert.equal(row.estimate.total.low, est.total.low);
+  assert.match(sent[0].text, /Damage: Windshield, Driver front window · Crack · Smaller than a dollar bill/);
+  assert.match(sent[0].text, /Estimate: \$.*estimate shown on the form/);
+
+  // Admin: the damage reads clearly; the quote fills from the price book.
+  const shaped = (await (await call(`/api/admin/requests/${row.id}`, { headers })).json()).row;
+  assert.equal(shaped.damage_text, 'Windshield, Driver front window · Crack · Smaller than a dollar bill');
+  const fill = (await (await call(`/api/admin/requests/${row.id}/estimate`, { headers })).json()).estimate;
+  assert.equal(fill.lines.length, 2);
+}
+
+console.log('Backend checks passed: saving requests, durable rate limits, action links, Supabase client, admin accounts, invites, roles, resets, dashboard numbers, search, password changes, vehicle lookups, appointment windows, the booking schedule settings, appointment emails, reminders, the heard-about-us question, technicians, quotations, review requests, quote follow-ups, request links, damage photos, technician accounts, the damage picker and the price book.');

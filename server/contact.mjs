@@ -21,6 +21,9 @@ import {
 import { createDb, createLimiter } from './db.mjs';
 import { loadSchedule } from './schedule.mjs';
 import { readPhotos, storePhotos } from './photos.mjs';
+import { loadPriceBook } from './pricing.mjs';
+import { estimateFor } from '../src/content/pricing.js';
+import { readParts } from '../src/content/damage.js';
 
 // Up to 4 compressed photos travel with the request; everything else stays under 16 KB.
 const MAX_BODY = 1_700_000;
@@ -260,12 +263,18 @@ export function createContactHandler({
     )
       return reply(429, { accepted: false });
     const service = findService(values.serviceId);
+    // The same estimate the customer saw (from the owner's price book), kept with the request.
+    const estimate = estimateFor(await loadPriceBook(db), {
+      serviceId: values.serviceId,
+      parts: readParts(values.damagedParts),
+      make: values.vehicleMake,
+    });
     // Save first: if the email fails, the lead is still in the database for the team.
     // Saving also holds the time window; the database refuses a window already held.
     let savedId = null;
     if (db) {
       try {
-        savedId = await db.insertRequest(values);
+        savedId = await db.insertRequest(values, estimate ? { estimate } : {});
       } catch (error) {
         if (error?.status === 409 && values.preferredWindow)
           return reply(409, {
@@ -291,7 +300,7 @@ export function createContactHandler({
     }
     const savedReply = () =>
       reply(202, { accepted: true, requestId: savedId, copySent: false });
-    const email = buildRequestEmail({ values, service, receivedAt: now(), schedule, photoCount: photos.list.length });
+    const email = buildRequestEmail({ values, service, receivedAt: now(), schedule, photoCount: photos.list.length, estimate });
     // Stable for identical submissions within a 15-minute window; provider deduplicates retries.
     const idempotencyKey = createHash('sha256')
       .update(JSON.stringify(values) + Math.floor(now() / 900000))
@@ -416,6 +425,8 @@ export async function startContactServer(env = process.env) {
   const availability = createAvailabilityHandler({ env });
   const { createQuoteHandler } = await import('./quote.mjs');
   const quote = createQuoteHandler({ env });
+  const { createEstimateHandler } = await import('./estimate.mjs');
+  const estimates = createEstimateHandler({ env });
   const handle = (request, ip) => {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -425,6 +436,7 @@ export async function startContactServer(env = process.env) {
     if (path.startsWith('/api/vehicles/')) return vehicles(request, ip);
     if (path === '/api/availability') return availability(request, ip);
     if (path === '/api/quote' || path === '/api/quote/book') return quote(request, ip);
+    if (path === '/api/estimate') return estimates(request, ip);
     return path === '/admin' || path.startsWith('/admin/') || path.startsWith('/api/admin/')
       ? admin(request, ip)
       : contact(request, ip);

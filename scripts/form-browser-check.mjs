@@ -39,6 +39,19 @@ try {
       : route.fulfill({ status: 404, json: { error: 'unknown' } }),
   );
   await page.route('**/api/availability**', (route) => route.fulfill({ json: { taken, live: true } }));
+  const estimateAsks = [];
+  await page.route('**/api/estimate', (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204 });
+    const body = JSON.parse(route.request().postData());
+    estimateAsks.push(body);
+    return route.fulfill({
+      json: {
+        estimate: body.damagedParts.includes('windshield')
+          ? { lines: [{ label: 'Windshield, OEM-equivalent', low: 26000, high: 34000 }], subtotal: { low: 26000, high: 34000 }, tax: { rate: 9.45, low: 2457, high: 3213 }, total: { low: 28457, high: 37213 } }
+          : null,
+      },
+    });
+  });
   await page.route('**/api/contact', (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204 });
     sent.push(JSON.parse(route.request().postData()));
@@ -70,6 +83,34 @@ try {
   await page.waitForFunction(() => document.querySelector('select[name="vehicleModel"]')?.value === 'Accord');
   await form.getByLabel('Plate No.').fill('ABC123');
 
+  // Damage picker: the 3D car (tap glass on it) and the list of named glass, then type and size.
+  await form.locator('.dmg3d canvas').waitFor();
+  const tapGlass = async (part) => {
+    const at = await form.locator('.dmg3d').evaluate((box, id) => box.__car.screenPoint(id), part);
+    await page.mouse.click(at.x, at.y);
+  };
+  assert.match(await form.locator('.dmg3d-credit').innerText(), /by TopoSphere, generated with Sloyd, CC BY 4\.0/, 'Model credit shown (CC BY)');
+  await form.locator('.dmg-view', { hasText: /^Rear$/ }).click();
+  await tapGlass('back_glass');
+  assert.equal(await form.getByRole('button', { name: 'Back glass' }).getAttribute('aria-pressed'), 'true', 'Tapping the 3D back glass selects it');
+  await tapGlass('back_glass');
+  assert.equal(await form.getByRole('button', { name: 'Back glass' }).getAttribute('aria-pressed'), 'false', 'Tapping again clears it');
+  await form.locator('.dmg-view:has-text("Front")').click();
+  await tapGlass('windshield');
+  assert.equal(await form.getByRole('button', { name: 'Windshield', exact: true }).getAttribute('aria-pressed'), 'true');
+  await form.getByRole('button', { name: 'Windshield', exact: true }).click();
+  await form.getByRole('button', { name: 'Windshield', exact: true }).click();
+  await form.getByRole('button', { name: 'Driver front window' }).focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await form.getByRole('button', { name: 'Windshield', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.match(await form.locator('.dmg-summary').innerText(), /Damaged: Windshield, Driver front window/);
+  await form.locator('label.dmg-pill:has-text("Crack")').click();
+  await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').click();
+  await form.locator('label.dmg-pill:has-text("Shattered or broken")').click();
+  assert.equal(await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').count(), 0, 'No size for shattered glass');
+  await form.locator('label.dmg-pill:has-text("Crack")').click();
+  await form.locator('label.dmg-pill:has-text("Smaller than a dollar bill")').click();
+
   // Appointment calendar: held windows are disabled, a fully held day can't be picked.
   await form.getByRole('button', { name: 'Next', exact: true }).click();
   assert.match(await form.innerText(), /Choose a day and time window/);
@@ -93,7 +134,7 @@ try {
   await page.waitForFunction(() => document.querySelector('select[name="vehicleModel"]')?.value === 'Accord');
   assert.match(await form.innerText(), /driver-assist cameras/);
   assert.equal(await form.locator('input[type=radio][value="1000-1300"]').isChecked(), true);
-  await form.getByRole('button', { name: 'Back' }).click();
+  await form.getByRole('button', { name: 'Back', exact: true }).click();
   assert.equal(await form.getByLabel('City or neighborhood').inputValue(), 'Metairie');
   assert.equal(await form.getByLabel('Street address or ZIP code').inputValue(), '123 Veterans Blvd');
   await form.getByRole('button', { name: 'Next', exact: true }).click();
@@ -112,6 +153,11 @@ try {
   assert.match(await form.innerText(), /Who referred you\?/);
   await form.locator('input[name="heardFromDetail"]').fill('Jane Doe');
   await form.getByRole('button', { name: 'Next', exact: true }).click();
+  // The estimate from the price book shows on the last step.
+  await form.locator('.estimate-box').waitFor();
+  assert.match(await form.locator('.estimate-box').innerText(), /Estimated price\s*\$284\.57–\$372\.13/);
+  assert.match(await form.locator('.estimate-box').innerText(), /Estimate only/);
+  assert.deepEqual(estimateAsks.at(-1), { serviceId: 'windshield-replacement', damagedParts: 'windshield,driver_front', vehicleMake: 'Honda' });
   // Damage photos: a big 3000×2000 photo is shrunk on the device before sending.
   const bigPhoto = await page.evaluate(async () => {
     const c = document.createElement('canvas');
@@ -151,6 +197,9 @@ try {
   assert.equal(sent[0].preferredDate, day);
   assert.equal(sent[0].preferredWindow, '1000-1300');
   assert.equal(sent[0].heardFrom, 'referral');
+  assert.equal(sent[0].damagedParts, 'windshield,driver_front');
+  assert.equal(sent[0].damageType, 'crack');
+  assert.equal(sent[0].damageSize, 'medium');
   assert.equal(sent[0].photos.length, 1);
   assert.match(sent[0].photos[0], /^data:image\/(webp|jpeg);base64,/);
   const sentBytes = Buffer.from(sent[0].photos[0].split(',')[1], 'base64').length;
@@ -158,8 +207,10 @@ try {
   console.log(`  photo: ${Math.round(bigBuffer.length / 1024)} KB PNG → ${Math.round(sentBytes / 1024)} KB sent`);
   assert.equal(sent[0].heardFromDetail, 'Jane Doe');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('tmi-request-draft')), null, 'Draft cleared after sending');
-  for (const key of ['vehicleYear', 'vehicleMake', 'vehicleModel', 'vehicleOther', 'area'])
+  for (const key of ['vehicleYear', 'vehicleModel', 'vehicleOther', 'area'])
     assert.equal(key in sent[0], false, `${key} stays in the browser`);
+  // The make is sent on its own, so the price book can match make-specific prices.
+  assert.equal(sent[0].vehicleMake, 'Honda');
 
   // Without a VIN: dropdowns, then "not listed" and a failed list fall back to typing.
   await page.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
@@ -183,12 +234,12 @@ try {
   await form.locator('input[name="vehicleOther"]').fill('Accord Sport');
   assert.equal(await form.locator('.appt').count(), 0, 'Urgent requests skip the calendar');
   // Quotations skip it too: the customer books after agreeing to the quote.
-  await form.getByRole('button', { name: 'Back' }).click();
+  await form.getByRole('button', { name: 'Back', exact: true }).click();
   await form.locator('input[name="requestType"][value="quotation"]').check();
   await form.getByRole('button', { name: 'Next', exact: true }).click();
   assert.equal(await form.locator('.appt').count(), 0, 'Quotations skip the calendar');
   assert.match(await form.innerText(), /send your quotation breakdown first/);
-  await form.getByRole('button', { name: 'Back' }).click();
+  await form.getByRole('button', { name: 'Back', exact: true }).click();
   await form.locator('input[name="requestType"][value="urgent"]').check();
   await form.getByRole('button', { name: 'Next', exact: true }).click();
   assert.match(await form.innerText(), /We’ll call you as soon as possible/);
@@ -275,9 +326,31 @@ try {
     await qp.close();
   }
 
+  // No 3D (model can't load): the flat drawing shows and the glass list still works.
+  {
+    const flat = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await flat.route('**/models/sedan.glb', (route) => route.fulfill({ status: 404, body: '' }));
+    await flat.route('**/api/availability**', (route) => route.fulfill({ json: { taken: {}, live: true } }));
+    await flat.route('**/api/estimate', (route) => route.fulfill({ json: { estimate: null } }));
+    await flat.goto(`${base}/book-service`, { waitUntil: 'networkidle' });
+    await flat.evaluate(() => sessionStorage.clear());
+    await flat.reload({ waitUntil: 'networkidle' });
+    const ff = flat.locator('form').filter({ has: flat.getByLabel('Service needed') });
+    await ff.getByLabel('Service needed').selectOption('car-window-replacement');
+    await ff.locator('input[name="requestType"][value="quotation"]').check();
+    await ff.getByLabel('City or neighborhood').selectOption('Metairie');
+    await ff.getByLabel('Street address or ZIP code').fill('1 Test St');
+    await ff.getByRole('button', { name: 'Next', exact: true }).click();
+    await ff.locator('.dmg-car svg').waitFor();
+    assert.equal(await ff.locator('.dmg3d').count(), 0, 'Flat drawing instead of 3D');
+    await ff.getByRole('button', { name: 'Passenger rear window' }).click();
+    assert.match(await ff.locator('.dmg-summary').innerText(), /Passenger rear window/);
+    await flat.close();
+  }
+
   assert.equal(problems.length, 0, problems.join('\n'));
 } finally {
   await browser.close();
   await vite.close();
 }
-console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, heard-about-us question, no calendar for quotations, booking from a quote, compressed photos, draft kept on refresh and submitted payload.');
+console.log('Form browser check passed: area dropdown, VIN auto-fill, year/make/model dropdowns, typed fallbacks, appointment calendar, booking schedule settings, heard-about-us question, no calendar for quotations, booking from a quote, compressed photos, 3D damage picker with flat fallback, price estimate, draft kept on refresh and submitted payload.');

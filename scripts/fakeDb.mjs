@@ -84,7 +84,7 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
       tables[name] = table(name).filter((r) => !removed.includes(r));
       return removed;
     },
-    async insertRequest(values) {
+    async insertRequest(values, extra = {}) {
       if (failInsert) throw new Error('down');
       return (
         await db.insert('requests', {
@@ -99,6 +99,11 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
           preferred_window: values.preferredWindow || null,
           heard_from: values.heardFrom || null,
           heard_from_detail: values.heardFromDetail || null,
+          damaged_parts: values.damagedParts ? values.damagedParts.split(',') : [],
+          damage_type: values.damageType || null,
+          damage_size: values.damageSize || null,
+          vehicle_make: values.vehicleMake || null,
+          ...extra,
         })
       ).id;
     },

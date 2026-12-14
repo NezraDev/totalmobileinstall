@@ -1,5 +1,7 @@
 import { business } from '../src/content/business.js';
 import { heardText, requestTypes } from '../src/integrations/contactValidation.js';
+import { damageText } from '../src/content/damage.js';
+import { rangeText } from '../src/content/pricing.js';
 import { windowText } from '../src/content/schedule.js';
 
 export const TEAM_REPLY_TO = 'quotes@totalmobileglass.com';
@@ -87,9 +89,11 @@ ${rows.map((row, index) => detailRow(row, index === rows.length - 1)).join('\n')
 </table>
 </td></tr>`;
 
-export function buildRequestEmail({ values, service, receivedAt, schedule, photoCount = 0 }) {
+export function buildRequestEmail({ values, service, receivedAt, schedule, photoCount = 0, estimate = null }) {
   const preferredDate = formatPreferred(values, schedule);
   const heard = heardText(values.heardFrom, values.heardFromDetail);
+  const damage = damageText(values);
+  const shown = estimate ? `${rangeText(estimate.total.low, estimate.total.high)} (estimate shown on the form)` : '';
   const message = values.message || 'None provided';
   const phoneHref = `tel:${values.phone.replace(/[^\d+]/g, '')}`;
   const emailHref = `mailto:${encodeURIComponent(values.email).replace(/%40/g, '@')}`;
@@ -116,6 +120,8 @@ export function buildRequestEmail({ values, service, receivedAt, schedule, photo
     },
     { label: 'Preferred date', value: preferredDate },
     ...(heard ? [{ label: 'Heard about us', value: heard }] : []),
+    ...(damage ? [{ label: 'Damage', value: damage }] : []),
+    ...(shown ? [{ label: 'Estimate', value: shown }] : []),
     ...(photoCount ? [{ label: 'Photos', value: `${photoCount} attached` }] : []),
   ];
   const confirmation =
@@ -131,6 +137,8 @@ export function buildRequestEmail({ values, service, receivedAt, schedule, photo
     `Location: ${values.location}`,
     `Preferred date: ${preferredDate}`,
     heard && `Heard about us: ${heard}`,
+    damage && `Damage: ${damage}`,
+    shown && `Estimate: ${shown}`,
     photoCount && `Photos: ${photoCount} attached`,
     `Message: ${message}`,
     confirmation,

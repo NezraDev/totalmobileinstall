@@ -463,6 +463,20 @@ ${label('Confirm new password', `<input class="${C.input}" id="pw-confirm" type=
 <p class="${C.alert}" id="tech-error" role="alert"></p>
 <div class="mt-5 flex justify-end border-t border-line pt-5"><button type="button" class="${C.primary}" id="tech-save">Save technicians</button></div>
 </div>
+<div class="${C.card} mb-6 p-6" id="price-card">
+<h2 class="font-display text-lg font-semibold">Price book</h2>
+<p class="mt-1 max-w-[70ch] text-sm text-muted">Your prices, used for the estimate customers see on the request form and for <b class="font-semibold text-ink">Fill from price book</b> on quotes. Customers only see an estimate when every damaged part matches a line here. A line for one glass part or one make wins over an "Any" line.</p>
+<p class="${C.alertInfo}" id="price-readonly" hidden>Only the owner, or someone with “Edit booking schedule and technicians”, can change prices.</p>
+<div class="mt-5 grid max-w-md grid-cols-2 gap-4">
+<label><span class="${C.label}">Sales tax (%)</span><input class="${C.input}" type="text" inputmode="decimal" id="price-tax" placeholder="0"></label>
+<label><span class="${C.label}">Mobile service fee ($)</span><input class="${C.input}" type="text" inputmode="decimal" id="price-fee" placeholder="0"></label>
+</div>
+<div class="mt-5 hidden grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.4fr)_6rem_6rem_2.75rem] gap-2 px-1 text-xs font-semibold text-muted lg:grid" aria-hidden="true"><span>Service</span><span>Glass part</span><span>Make</span><span>Description</span><span>Low $</span><span>High $</span><span></span></div>
+<div class="mt-2 grid gap-2" id="price-rows"></div>
+<button type="button" class="${C.secondary} ${C.small} mt-3" id="price-add">+ Add price line</button>
+<p class="${C.alert}" id="price-error" role="alert"></p>
+<div class="mt-5 flex justify-end border-t border-line pt-5"><button type="button" class="${C.primary}" id="price-save">Save prices</button></div>
+</div>
 <div class="grid gap-6 xl:grid-cols-2">
 <div class="${C.card} p-6">
 <h2 class="font-display text-lg font-semibold">Display</h2>
@@ -584,7 +598,7 @@ function enterApp(){
   buildStatusNav();applyPrefs();if(viewing)loadTechs();
   // Technician accounts: only My jobs (and their profile and display settings).
   techOnly=!viewing&&can('jobs.own');
-  ['nav-overview','nav-requests','nav-statuses','nav-status-title','schedule-card','tech-card'].forEach(function(id){if($(id))$(id).hidden=techOnly});
+  ['nav-overview','nav-requests','nav-statuses','nav-status-title','schedule-card','tech-card','price-card'].forEach(function(id){if($(id))$(id).hidden=techOnly});
   $('nav-jobs').querySelector('span').textContent=techOnly?'My jobs':'Jobs';
   var at=readPath();
   var page=at.page||(at.request?(techOnly?'jobs':'requests'):(techOnly?'jobs':viewing?prefs.home:'overview')),status=STATUSES.indexOf(at.status)>=0?at.status:'';
@@ -629,7 +643,7 @@ function go(page,status,opts){
   if(page==='requests')loadRequests();
   if(page==='team')loadTeam();
   if(page==='profile')renderProfile();
-  if(page==='settings'){renderSettings();loadScheduleSettings();loadTechSettings()}
+  if(page==='settings'){renderSettings();loadScheduleSettings();loadTechSettings();loadPrices()}
   if(page==='calendar')loadCalendar();
   if(page==='board')loadBoard();
   if(page==='jobs')loadJobs();
@@ -742,6 +756,7 @@ function jobCard(r,asap){
     el('div',{class:'min-w-0'},[
       el('div',{class:'flex flex-wrap items-center gap-2'},[name,asap?el('span',{class:C.flag,text:'Urgent'}):pill(confirmed(r)?'booked':'contacted',confirmed(r)?'Confirmed':'Requested')]),
       el('p',{class:'mt-0.5 text-sm',text:r.service_name+' · '+r.vehicle}),
+      r.damage_text?el('p',{class:'mt-0.5 text-[13px] text-ink-2',text:r.damage_text}):null,
       el('a',{class:C.contact+' mt-1.5 text-sm',href:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(r.location),target:'_blank',rel:'noopener'},[r.location]),
       el('p',{class:'mt-1.5 text-[13px] font-semibold '+(r.technician_names.length?'text-navy':'text-[#8a5300]'),text:r.technician_names.length?r.technician_names.join(', '):'No technician yet'}),
       r.photo_count?el('p',{class:'mt-1 text-[13px] text-muted',text:r.photo_count+' photo'+(r.photo_count===1?'':'s')+' from the customer'}):null,
@@ -872,6 +887,8 @@ function renderDrawer(){
     fact('Vehicle',r.vehicle),
     fact('Location',el('a',{class:C.contact,href:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(r.location),target:'_blank',rel:'noopener'},[r.location])),
     fact('Request type',r.request_type_label),
+    fact('Damage',r.damage_text||''),
+    r.estimate?fact('Estimate shown to the customer',usdRange(r.estimate.total.low,r.estimate.total.high)):null,
     showTime?fact('Requested time',whenText(r)):null])]));
   if(r.photo_count){
     var grid=el('div',{class:'grid grid-cols-2 gap-2 sm:grid-cols-4'});
@@ -1082,6 +1099,7 @@ $('move-form').onsubmit=function(e){e.preventDefault();
 
 // ---- quotations (request detail) ----
 function usd(c){return new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format((c||0)/100)}
+function usdRange(a,b){return a===b?usd(a):usd(a)+' to '+usd(b)}
 function quoteBox(r){
   if(r.request_type!=='quotation'&&!r.quote)return null;
   var q=r.quote,wrap=el('div',{class:'rounded-xl border border-line bg-white p-4'});
@@ -1116,6 +1134,15 @@ function quoteBox(r){
         Object.assign(r,b.row);toast('Quote '+(b.emailed==='sent'?'emailed to '+r.email:b.emailed==='failed'?'saved, but the email could not be sent. Copy the link instead':'saved. Email is not set up; copy the link instead'),b.emailed!=='sent');
         redraw(r)})})};
   var buttons=el('div',{class:'mt-3 flex flex-wrap gap-2'},[send]);
+  // Fill the lines from the owner's price book (the high end of each range; adjust before sending).
+  var fill=el('button',{type:'button',class:C.secondary+' '+C.small,text:'Fill from price book'});
+  fill.onclick=function(){busy(fill,true);api('/api/admin/requests/'+r.id+'/estimate').then(function(b){busy(fill,false);
+    if(b.status===401)return start();
+    var e=b.estimate;if(!e){toast('No matching prices in the price book for this request. Add them in Settings, Price book.',true);return}
+    rows=e.lines.map(function(l){return {label:l.label,amount:(l.high/100).toFixed(2)}});
+    if(e.tax&&e.tax.rate)rows.push({label:'Tax ('+e.tax.rate+'%)',amount:(e.tax.high/100).toFixed(2)});
+    draw();toast('Filled from the price book, using the high end of each range. Check the lines before sending.')})};
+  buttons.appendChild(fill);
   if(r.quote_link){var cp=el('button',{type:'button',class:C.secondary+' '+C.small,text:'Copy booking link'});cp.onclick=function(){(navigator.clipboard?navigator.clipboard.writeText(r.quote_link):Promise.reject()).then(function(){toast('Booking link copied')},function(){window.prompt('Copy the booking link:',r.quote_link)})};buttons.appendChild(cp)}
   wrap.appendChild(list);
   wrap.appendChild(el('div',{class:'mt-2 flex items-center justify-between gap-2'},[add,el('span',{class:'text-sm'},['Total ',total])]));
@@ -1308,6 +1335,45 @@ $('tech-save').onclick=function(){var b=$('tech-save');busy(b,true);$('tech-erro
     if(res.status===401)return start();
     if(!res.technicians){$('tech-error').textContent=(res.errors||[res.error||'Could not save.']).join(' ');return}
     techCache=res.technicians;loadTechSettings();toast('Technicians saved')})};
+
+// ---- price book (Settings) ----
+var prices={rows:[],services:[],parts:[]};
+function renderPrices(){
+  var edit=can('schedule.manage');$('price-readonly').hidden=edit;
+  var box=$('price-rows');box.textContent='';
+  if(!prices.rows.length)box.appendChild(el('p',{class:'rounded-lg bg-canvas px-4 py-6 text-center text-sm text-muted',text:'No prices yet. Customers won’t see estimates until you add some. Start with your most common job, like a windshield replacement.'}));
+  prices.rows.forEach(function(row,i){
+    var n=i+1;
+    var svc=el('select',{class:C.select+' min-h-10','aria-label':'Line '+n+' service'},prices.services.map(function(x){return el('option',{value:x.id,text:x.name})}));svc.value=row.serviceId;svc.onchange=function(){row.serviceId=svc.value};
+    var part=el('select',{class:C.select+' min-h-10','aria-label':'Line '+n+' glass part'},[el('option',{value:'',text:'Any glass'})].concat(prices.parts.map(function(x){return el('option',{value:x.id,text:x.label})})));part.value=row.part;part.onchange=function(){row.part=part.value};
+    var make=el('input',{class:C.input+' min-h-10',type:'text',maxlength:'40',value:row.make,placeholder:'Any make','aria-label':'Line '+n+' make'});make.oninput=function(){row.make=make.value};
+    var lab=el('input',{class:C.input+' min-h-10',type:'text',maxlength:'80',value:row.label,placeholder:'e.g. Windshield, OEM-equivalent','aria-label':'Line '+n+' description'});lab.oninput=function(){row.label=lab.value};
+    var low=el('input',{class:C.input+' min-h-10 text-right tabular-nums',type:'text',inputmode:'decimal',value:row.low,placeholder:'0','aria-label':'Line '+n+' low price'});low.oninput=function(){row.low=low.value};
+    var high=el('input',{class:C.input+' min-h-10 text-right tabular-nums',type:'text',inputmode:'decimal',value:row.high,placeholder:'same','aria-label':'Line '+n+' high price'});high.oninput=function(){row.high=high.value};
+    var del=el('button',{type:'button',class:C.schedIconBtn+' size-10','aria-label':'Remove line '+n,html:ICON.close});del.onclick=function(){prices.rows.splice(i,1);renderPrices()};
+    var wrap=function(x){return el('span',{class:C.selectWrap},[x,el('span',{class:C.selectIcon,html:ICON.chev})])};
+    box.appendChild(el('div',{class:'grid grid-cols-2 gap-2 rounded-xl border border-line p-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.4fr)_6rem_6rem_2.75rem] lg:items-center lg:rounded-none lg:border-0 lg:p-0'},[wrap(svc),wrap(part),make,el('span',{class:'col-span-2 lg:col-span-1'},[lab]),low,high,del]));
+  });
+  $$('input,select,button',$('price-card')).forEach(function(x){x.disabled=!edit});
+}
+function loadPrices(){
+  $('price-error').textContent='';
+  api('/api/admin/price-book').then(function(b){
+    if(b.status===401)return start();
+    if(!b.book){$('price-error').textContent=b.error||'Could not load the price book.';return}
+    prices.services=b.services;prices.parts=b.parts;
+    var d=function(c){return c==null?'':(c/100).toFixed(2).replace(/[.]00$/,'')};
+    $('price-tax').value=b.book.taxRate||'';$('price-fee').value=d(b.book.mobileFee)==='0'?'':d(b.book.mobileFee);
+    prices.rows=b.book.rows.map(function(x){return {serviceId:x.serviceId,part:x.part||'',make:x.make||'',label:x.label,low:d(x.low),high:x.high===x.low?'':d(x.high)}});
+    renderPrices();
+  });
+}
+$('price-add').onclick=function(){var last=prices.rows[prices.rows.length-1];prices.rows.push({serviceId:last?last.serviceId:(prices.services[0]||{}).id,part:'',make:'',label:'',low:'',high:''});renderPrices();var ins=$$('#price-rows input[aria-label$="description"]');ins[ins.length-1].focus()};
+$('price-save').onclick=function(){var b=$('price-save');busy(b,true);$('price-error').textContent='';
+  api('/api/admin/price-book','PUT',{book:{taxRate:$('price-tax').value||0,mobileFee:$('price-fee').value||0,rows:prices.rows}}).then(function(res){busy(b,false);
+    if(res.status===401)return start();
+    if(!res.book){$('price-error').textContent=(res.errors||[res.error||'Could not save.']).join(' ');return}
+    loadPrices();toast('Prices saved. Estimates on the website use them now.')})};
 
 // ---- calendar ----
 var cal={month:'',selected:'',rows:[]};

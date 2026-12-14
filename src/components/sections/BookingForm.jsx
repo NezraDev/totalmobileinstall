@@ -23,6 +23,10 @@ import { decodeVin, fetchModels } from '../../integrations/vehicleClient';
 import { fetchAvailability } from '../../integrations/scheduleClient';
 import { DEFAULT_SCHEDULE, findWindow } from '../../content/schedule';
 import AppointmentPicker from '../ui/AppointmentPicker';
+import DamagePicker from '../ui/DamagePicker';
+import { GLASS_SERVICES } from '../../content/damage';
+import { rangeText } from '../../content/pricing';
+import { fetchEstimate } from '../../integrations/estimateClient';
 import {
   OTHER_MAKE,
   isVin,
@@ -58,6 +62,9 @@ const fieldSteps = {
   vehicleOther: 2,
   vehicle: 2,
   plateNumber: 2,
+  damagedParts: 2,
+  damageType: 2,
+  damageSize: 2,
   preferredDate: 2,
   preferredWindow: 2,
   fullName: 3,
@@ -98,6 +105,9 @@ export default function BookingForm({
     area: '',
     vinNumber: '',
     plateNumber: '',
+    damagedParts: '',
+    damageType: '',
+    damageSize: '',
     location: initialLocation,
     preferredDate: '',
     preferredWindow: '',
@@ -113,6 +123,8 @@ export default function BookingForm({
   // Damage photos, already shrunk in the browser: { id, dataUrl, bytes }.
   const [photos, setPhotos] = useState([]);
   const [photoBusy, setPhotoBusy] = useState(false);
+  // Estimated price from the owner's price book (null when it can't be priced).
+  const [estimate, setEstimate] = useState(null);
   const [step, setStep] = useState(1);
   const [models, setModels] = useState({ state: 'idle', list: [] });
   const [vinCheck, setVinCheck] = useState({ state: 'idle' });
@@ -191,6 +203,27 @@ export default function BookingForm({
       // Too big for this browser's storage: photos just won't survive a refresh.
     }
   }, [draftReady, photos, status]);
+
+  // Ask for an estimate when the service, damaged glass or make change.
+  const isGlass = GLASS_SERVICES.includes(values.serviceId);
+  useEffect(() => {
+    if (!values.serviceId) return setEstimate(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetchEstimate({
+        serviceId: values.serviceId,
+        damagedParts: isGlass ? values.damagedParts : '',
+        vehicleMake: values.vehicleMake,
+        signal: controller.signal,
+      })
+        .then(setEstimate)
+        .catch(() => setEstimate(null));
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [values.serviceId, values.damagedParts, values.vehicleMake, isGlass]);
 
   async function addPhotos(event) {
     const files = [...(event.target.files || [])];
@@ -890,6 +923,26 @@ export default function BookingForm({
             </div>
           )}
           {field('plateNumber', 'text', true, c.plateHint)}
+          {isGlass && (
+            <div className="form-field field-wide dmg-field" hidden={hiddenStep('damagedParts')}>
+              <p className="photo-label" id={`${formId}-damage-label`}>
+                {c.labels.damagedParts}
+                <span className="label-optional"> (optional)</span>
+              </p>
+              <DamagePicker
+                id={`${formId}-damage`}
+                parts={values.damagedParts}
+                type={values.damageType}
+                size={values.damageSize}
+                onChange={(patch) => setValues((v) => ({ ...v, ...patch }))}
+              />
+              {(errors.damagedParts || errors.damageType || errors.damageSize) && (
+                <small className="field-error" role="alert">
+                  {errors.damagedParts || errors.damageType || errors.damageSize}
+                </small>
+              )}
+            </div>
+          )}
           {field('fullName', 'text', true)}
           {field('phone', 'tel', true)}
           {field('email', 'email', true)}
@@ -964,7 +1017,9 @@ export default function BookingForm({
             {isUrgent ? (
               <p className="appt-urgent">{c.urgentNote}</p>
             ) : isQuotation ? (
-              <p className="appt-urgent appt-quote">{c.quotationNote}</p>
+              <p className="appt-urgent appt-quote">
+                {c.quotationNote} <Link to="/instant-quote">{c.instantQuoteLink}</Link>
+              </p>
             ) : (
               <>
                 <small id={`${formId}-slot-hint`}>{c.scheduleHint}</small>
@@ -1014,6 +1069,28 @@ export default function BookingForm({
               </small>
             )}
           </div>
+          {estimate && (
+            <div className="form-field field-wide estimate-box" hidden={hiddenStep('photos')} aria-live="polite">
+              <p className="estimate-title">
+                Estimated price <span>{rangeText(estimate.total.low, estimate.total.high)}</span>
+              </p>
+              <ul>
+                {estimate.lines.map((line, i) => (
+                  <li key={i}>
+                    <span>{line.label}</span>
+                    <span>{rangeText(line.low, line.high)}</span>
+                  </li>
+                ))}
+                {estimate.tax.rate > 0 && (
+                  <li>
+                    <span>Tax ({estimate.tax.rate}%)</span>
+                    <span>{rangeText(estimate.tax.low, estimate.tax.high)}</span>
+                  </li>
+                )}
+              </ul>
+              <small>{c.estimateNote}</small>
+            </div>
+          )}
           <div className="form-field field-wide photo-field" hidden={hiddenStep('photos')}>
             <p className="photo-label" id={`${formId}-photos-label`}>
               {c.labels.photos}

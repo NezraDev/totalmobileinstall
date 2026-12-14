@@ -1,6 +1,26 @@
 # Backend Plan: Total Mobile Install
 
-Scan date: 2026-12-13. Nothing in the code has been changed. This is a plan only.
+Scan date: 2026-12-13. The sections below are the original plan; **Status** shows what has been built since (on the `testing` branch). `BACKEND_SETUP.md` explains how each built piece works and how to set it up.
+
+## Status (updated 2026-12-13)
+
+| Plan item | Status |
+|---|---|
+| 4. Save requests in Supabase before emailing, durable rate limits, `ACTION_TOKEN_SECRET` | **Done** |
+| 4. Admin page `/admin` | **Done**, and extended: invite-only team with roles (incl. Technician), Board, Calendar, Jobs, request panel, quotes, emails, settings |
+| 4. Cloudflare Turnstile | Not built (add only if spam shows up) |
+| 4. Delete requests after 12 months | Not built (decision needed) |
+| 8.1 Location dropdown | **Done** (static service-area list) |
+| 8.2 Vehicle year/make/model and VIN decode (NHTSA vPIC) | **Done** |
+| 8.3 Price book | **Done**: admin Settings → Price book (service, glass part, make, low/high, tax, mobile fee). The owner adds prices. |
+| 8.4 Instant estimate | **Done**: `/api/estimate`; shown on the form's last step only when every damaged part has a price; saved with the request; **Fill from price book** on admin quotes |
+| 9.1 Branch workflow | Work happens on `testing` (not `develop`) |
+| 9.2 Step-by-step form | **Done** (4 steps, progress bar, draft kept on refresh) |
+| 9.3 Damage picker (flat SVG) | **Done**: windshield, back glass, 4 side windows, 2 quarter glasses, sunroof, 2 mirrors; chip / crack / shattered and size |
+| 9.3 3D car | **Done**: a realistic 3D sedan (CC BY 4.0, credited under the car) the customer turns and taps; the flat drawing is the fallback |
+| Not in the original plan, built on request | Appointment calendar and owner-editable schedule, quotes with a booking link, confirmations/reminders/review emails, technicians, damage photos |
+
+Answers to the plan's decisions: admin login uses invite-only accounts with roles (not one shared password); database is Supabase; location is the static list; prices are entered later by the owner in the Price book; the damage picker covers all the glass listed above.
 
 ## 1. Verdict
 

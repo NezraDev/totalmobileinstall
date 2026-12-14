@@ -1,5 +1,6 @@
 import { currentServiceId, services } from '../content/services.js';
 import { DEFAULT_SCHEDULE, findWindow, isRealDate, windowOpen } from '../content/schedule.js';
+import { GLASS_SERVICES, checkDamage, readParts } from '../content/damage.js';
 
 export const requestTypes = {
   urgent: 'Request a Service: Urgent / Rush',
@@ -35,6 +36,12 @@ export const limits = {
   message: 3000,
   heardFrom: 20,
   heardFromDetail: 120,
+  // Which glass is damaged (car diagram): comma-separated part ids, type and size.
+  damagedParts: 200,
+  damageType: 20,
+  damageSize: 20,
+  // The make on its own, for matching the owner's price book.
+  vehicleMake: 60,
   website: 200,
 };
 
@@ -49,6 +56,15 @@ export function normalizedPayload(payload = {}) {
   if (values.requestType === 'urgent' || values.requestType === 'quotation') {
     values.preferredDate = '';
     values.preferredWindow = '';
+  }
+  // Damage details only apply to glass services; a size only to chips and cracks.
+  if (!GLASS_SERVICES.includes(values.serviceId)) {
+    values.damagedParts = '';
+    values.damageType = '';
+    values.damageSize = '';
+  } else {
+    values.damagedParts = readParts(values.damagedParts).join(',');
+    if (values.damageType === 'shattered') values.damageSize = '';
   }
   return values;
 }
@@ -95,6 +111,7 @@ export function validateContactRequest(payload, now = Date.now(), schedule = DEF
     errors.heardFrom = 'Choose one of the listed options.';
   else if (values.heardFrom === 'other' && !values.heardFromDetail)
     errors.heardFromDetail = 'Tell us where you heard about us.';
+  Object.assign(errors, checkDamage(values));
   for (const [key, maximum] of Object.entries(limits)) {
     if (values[key].length > maximum)
       errors[key] = `Keep this field to ${maximum} characters or fewer.`;

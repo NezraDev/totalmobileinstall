@@ -95,6 +95,13 @@ alter table requests add column if not exists quote_followup_at timestamptz;
 alter table requests add column if not exists review_sent_at timestamptz;
 -- Damage photos sent with the request: paths in the private request-photos bucket.
 alter table requests add column if not exists photos text[] not null default '{}';
+-- The car diagram on the form (which glass, chip/crack/shattered, size), the make
+-- for price matching, and the price estimate the customer was shown.
+alter table requests add column if not exists damaged_parts text[] not null default '{}';
+alter table requests add column if not exists damage_type text;
+alter table requests add column if not exists damage_size text;
+alter table requests add column if not exists vehicle_make text;
+alter table requests add column if not exists estimate jsonb;
 
 -- Private storage for request photos. Only the server (service role) reads or
 -- writes it; admin shows photos through its own signed-in route.

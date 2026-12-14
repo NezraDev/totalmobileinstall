@@ -110,7 +110,7 @@ export function createDb(env = process.env, request = fetch) {
     },
 
     /** Saves a validated request and returns its id. */
-    async insertRequest(values) {
+    async insertRequest(values, extra = {}) {
       const { data } = await call('requests', {
         method: 'POST',
         prefer: 'return=representation',
@@ -128,6 +128,11 @@ export function createDb(env = process.env, request = fetch) {
           message: values.message || null,
           heard_from: values.heardFrom || null,
           heard_from_detail: values.heardFromDetail || null,
+          damaged_parts: values.damagedParts ? values.damagedParts.split(',') : [],
+          damage_type: values.damageType || null,
+          damage_size: values.damageSize || null,
+          vehicle_make: values.vehicleMake || null,
+          ...extra,
         },
       });
       const id = data?.[0]?.id;

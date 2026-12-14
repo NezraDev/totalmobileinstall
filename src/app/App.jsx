@@ -26,6 +26,8 @@ const FAQ = lazy(() => import('../pages/FAQ/FAQ'));
 const Contact = lazy(() => import('../pages/Contact/Contact'));
 const About = lazy(() => import('../pages/About/About'));
 const BookService = lazy(() => import('../pages/BookService/BookService'));
+const InstantQuote = lazy(() => import('../pages/InstantQuote/InstantQuote'));
+const BookAppointment = lazy(() => import('../pages/BookAppointment/BookAppointment'));
 const Privacy = lazy(() => import('../pages/Privacy/Privacy'));
 const Terms = lazy(() => import('../pages/Terms/Terms'));
 const NotFound = lazy(() => import('../pages/NotFound/NotFound'));
@@ -82,6 +84,8 @@ export function SiteContent() {
             <Route path="/contact" element={<Contact />} />
             <Route path="/about" element={<About />} />
             <Route path="/book-service" element={<BookService />} />
+            <Route path="/book-appointment" element={<BookAppointment />} />
+            <Route path="/instant-quote" element={<InstantQuote />} />
             <Route path="/privacy-policy" element={<Privacy />} />
             <Route path="/terms-of-use" element={<Terms />} />
             <Route path="*" element={<NotFound />} />

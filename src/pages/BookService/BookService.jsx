@@ -13,6 +13,7 @@ export default function BookService() {
   const [request, setRequest] = useState({
     service: '',
     location: '',
+    type: '',
   });
   useEffect(() => {
     const search = new URLSearchParams(query);
@@ -20,6 +21,7 @@ export default function BookService() {
     const read = (key) => search.get(key) || fromHash.get(key) || '';
     setRequest({
       service: read('service'),
+      type: read('type'),
       location: read('location').slice(0, 180),
     });
   }, [query, hash]);
@@ -36,6 +38,7 @@ export default function BookService() {
               stepped
               key={JSON.stringify(request)}
               initialService={request.service}
+              initialType={request.type}
               initialLocation={request.location}
             />
             <aside className="booking-aside">

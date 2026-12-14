@@ -1,7 +1,16 @@
-import { Phone, Mail, MapPin, Clock } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  ArrowUpRight,
+  Calculator,
+  CalendarCheck,
+  Clock,
+  FileText,
+  Mail,
+  MapPin,
+  Phone,
+} from 'lucide-react';
 import PageIntro from '../../components/ui/PageIntro';
 import PageMeta from '../../components/ui/PageMeta';
-import BookingForm from '../../components/sections/BookingForm';
 import LocationMap from '../../components/sections/LocationMap';
 import { data } from './data';
 
@@ -12,8 +21,9 @@ export default function Contact() {
       <PageMeta {...data.seo} />
       <PageIntro title={data.title} description={data.description}></PageIntro>
       <section className="section page-section request-section">
-        <div className="container">
-          <div>
+        {/* Two columns on desktop: how to reach us, and what we can help with. */}
+        <div className="container contact-layout">
+          <div className="contact-aside">
             <h2>{data.detailsHeading}</h2>
             <div className="contact-details">
               <div className="contact-row">
@@ -51,15 +61,47 @@ export default function Contact() {
               </div>
             </div>
           </div>
-          <div className="request-center">
-            <h2>{data.formHeading}</h2>
-            <p>{data.formDescription}</p>
-            <BookingForm />
+          {/* Requests live on Book Service; Contact points there instead of repeating the form. */}
+          <div className="contact-help">
+            <h2>{data.actionsHeading}</h2>
+            <p>{data.actionsDescription}</p>
+            <div className="contact-actions">
+              {data.actions.map((action) => {
+                const Icon = {
+                  book: CalendarCheck,
+                  quote: FileText,
+                  estimate: Calculator,
+                }[action.id];
+                return (
+                  <Link
+                    key={action.id}
+                    to={action.href}
+                    className={`contact-action${action.primary ? ' is-primary' : ''}`}
+                  >
+                    <Icon aria-hidden="true" />
+                    <span>
+                      <strong>{action.title}</strong>
+                      <span>{action.text}</span>
+                    </span>
+                    <ArrowUpRight
+                      className="contact-action-arrow"
+                      aria-hidden="true"
+                    />
+                  </Link>
+                );
+              })}
+            </div>
           </div>
         </div>
       </section>
       <section className="section page-section">
         <div className="container service-guide">
+          <h2>{data.readyHeading}</h2>
+          <ul>
+            {data.ready.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
           <h2>{data.nextHeading}</h2>
           {data.next.map((paragraph) => (
             <p key={paragraph}>{paragraph}</p>

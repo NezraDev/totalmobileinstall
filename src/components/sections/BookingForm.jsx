@@ -1,6 +1,18 @@
-import { useId, useRef, useState } from 'react';
-import { ArrowUpRight, Phone, CheckCircle2, LoaderCircle } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { useEffect, useId, useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  Camera,
+  Phone,
+  CheckCircle2,
+  LoaderCircle,
+  X,
+} from 'lucide-react';
+import {
+  compressPhoto,
+  PHOTO_MAX_COUNT,
+  sizeText,
+} from '../../integrations/photoCompress';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   findService,
   services,
@@ -13,20 +25,66 @@ import {
   validateContactRequest,
   submitContactRequest,
 } from '../../integrations/emailClient';
-import { requestTypes } from '../../integrations/contactValidation';
+import {
+  heardFromNeedsDetail,
+  heardFromOptions,
+  requestTypes,
+} from '../../integrations/contactValidation';
+import { decodeVin, fetchModels } from '../../integrations/vehicleClient';
+import { fetchAvailability } from '../../integrations/scheduleClient';
+import { DEFAULT_SCHEDULE, findWindow } from '../../content/schedule';
+import AppointmentPicker from '../ui/AppointmentPicker';
+import DamagePicker from '../ui/DamagePicker';
+import { GLASS_SERVICES } from '../../content/damage';
+import { rangeText } from '../../content/pricing';
+import { fetchEstimate } from '../../integrations/estimateClient';
+import {
+  OTHER_MAKE,
+  isVin,
+  vehicleMakes,
+  vehicleYears,
+} from '../../content/vehicles';
+
+const OTHER = 'other';
+// The unsent request is kept for this browser tab, so a refresh doesn't lose it.
+// It is removed once the request is sent, and ignored after 12 hours.
+const DRAFT_KEY = 'tmi-request-draft';
+const DRAFT_MS = 12 * 60 * 60 * 1000;
+// Photos are kept separately, and only rewritten when they change.
+const PHOTO_DRAFT_KEY = 'tmi-request-photos';
+// Cities and neighborhoods from the 57-place service area, grouped by parish.
+const areaGroups = business.serviceAreas.map((parish) => ({
+  name: parish.name,
+  options: [
+    ...parish.places,
+    ...(parish.neighborhoods || []).map((n) => `${n}, New Orleans`),
+  ],
+}));
 
 const fieldSteps = {
   serviceId: 1,
   requestType: 1,
+  area: 1,
   location: 1,
-  vehicle: 2,
   vinNumber: 2,
+  vehicleYear: 2,
+  vehicleMake: 2,
+  vehicleModel: 2,
+  vehicleOther: 2,
+  vehicle: 2,
   plateNumber: 2,
+  damagedParts: 2,
+  damageType: 2,
+  damageSize: 2,
   preferredDate: 2,
+  preferredWindow: 2,
   fullName: 3,
   phone: 3,
   email: 3,
+  heardFrom: 3,
+  heardFromDetail: 3,
   message: 4,
+  photos: 4,
 };
 const lastStep = c.stepLabels.length;
 
@@ -35,6 +93,8 @@ export default function BookingForm({
   compact = false,
   initialService = '',
   initialLocation = '',
+  // ?type=appointment / quotation / urgent from links such as the instant quote page.
+  initialType = '',
 }) {
   // Old ?service= links use pre-rename IDs; findService maps them to current ones.
   const initialMatch = findService(initialService);
@@ -49,12 +109,25 @@ export default function BookingForm({
     phone: '',
     email: '',
     serviceId: selectedInitialService?.id || '',
-    requestType: '',
+    requestType: ['appointment', 'quotation', 'urgent'].includes(initialType)
+      ? initialType
+      : '',
     vehicle: '',
+    vehicleYear: '',
+    vehicleMake: '',
+    vehicleModel: '',
+    vehicleOther: '',
+    area: '',
     vinNumber: '',
     plateNumber: '',
+    damagedParts: '',
+    damageType: '',
+    damageSize: '',
     location: initialLocation,
     preferredDate: '',
+    preferredWindow: '',
+    heardFrom: '',
+    heardFromDetail: '',
     message: '',
     website: '',
   }));
@@ -62,42 +135,350 @@ export default function BookingForm({
     [status, setStatus] = useState('idle');
   const [requestError, setRequestError] = useState('');
   const [copySent, setCopySent] = useState(false);
+  // Damage photos, already shrunk in the browser: { id, dataUrl, bytes }.
+  const [photos, setPhotos] = useState([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  // Estimated price from the owner's price book (null when it can't be priced).
+  const [estimate, setEstimate] = useState(null);
   const [step, setStep] = useState(1);
-  const hiddenStep = (name) => stepped && fieldSteps[name] !== step;
-  const focusField = (selector) =>
-    setTimeout(() => formRef.current?.querySelector(selector)?.focus(), 0);
-  const configured = isContactConfigured();
-  function update(e) {
-    const { name, value } = e.target;
-    setValues((v) => ({ ...v, [name]: value }));
+  const [models, setModels] = useState({ state: 'idle', list: [] });
+  const [vinCheck, setVinCheck] = useState({ state: 'idle' });
+  const lastVinRef = useRef('');
+  // The owner's schedule and held windows; the defaults until they load.
+  const [slots, setSlots] = useState({
+    state: 'loading',
+    taken: {},
+    schedule: DEFAULT_SCHEDULE,
+  });
+  const [slotsVersion, setSlotsVersion] = useState(0);
+  // Saving starts only after the kept draft has been put back, so it is never overwritten.
+  const [draftReady, setDraftReady] = useState(false);
+  const isUrgent = values.requestType === 'urgent';
+  // Instant estimate opens the shop's Omega EDI quoter (/instant-quote); nothing is sent from here.
+  const isEstimate = values.requestType === 'estimate';
+  const navigate = useNavigate();
+  // Quotations come first; the customer books a time after agreeing to the quote.
+  const isQuotation = values.requestType === 'quotation';
+  const noCalendar = isUrgent || isQuotation || isEstimate;
+  const needsSlot = values.requestType === 'appointment';
+
+  // Bring back an unsent request after a refresh. Links that name a service or
+  // map location still win for those fields.
+  useEffect(() => {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+      if (draft?.values && Date.now() - draft.savedAt < DRAFT_MS) {
+        const keep = Object.fromEntries(
+          Object.entries(draft.values).filter(
+            ([key, value]) =>
+              key !== 'website' && key in values && typeof value === 'string',
+          ),
+        );
+        setValues((v) => ({
+          ...v,
+          ...keep,
+          ...(initialService
+            ? { serviceId: selectedInitialService?.id || '' }
+            : {}),
+          ...(initialLocation ? { location: initialLocation } : {}),
+          ...(['appointment', 'quotation', 'urgent'].includes(initialType)
+            ? { requestType: initialType }
+            : {}),
+        }));
+        if (draft.vinCheck?.state === 'found' && keep.vinNumber) {
+          lastVinRef.current = keep.vinNumber;
+          setVinCheck(draft.vinCheck);
+        }
+        if (stepped && Number.isInteger(draft.step))
+          setStep(Math.min(Math.max(1, draft.step), lastStep));
+        const kept = JSON.parse(
+          sessionStorage.getItem(PHOTO_DRAFT_KEY) || '[]',
+        );
+        if (Array.isArray(kept))
+          setPhotos(
+            kept
+              .filter(
+                (p) =>
+                  typeof p?.dataUrl === 'string' &&
+                  p.dataUrl.startsWith('data:image/'),
+              )
+              .slice(0, PHOTO_MAX_COUNT),
+          );
+      }
+    } catch {
+      // Storage blocked or a bad draft: start empty.
+    }
+    setDraftReady(true);
+  }, []);
+  useEffect(() => {
+    if (!draftReady || status === 'submitted') return;
+    try {
+      const { website, ...rest } = values;
+      sessionStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({
+          savedAt: Date.now(),
+          step,
+          values: rest,
+          vinCheck: vinCheck.state === 'found' ? vinCheck : null,
+        }),
+      );
+    } catch {
+      // Storage full or blocked: the form still works, it just isn't kept.
+    }
+  }, [draftReady, values, step, vinCheck, status]);
+  useEffect(() => {
+    if (!draftReady || status === 'submitted') return;
+    try {
+      if (photos.length)
+        sessionStorage.setItem(PHOTO_DRAFT_KEY, JSON.stringify(photos));
+      else sessionStorage.removeItem(PHOTO_DRAFT_KEY);
+    } catch {
+      // Too big for this browser's storage: photos just won't survive a refresh.
+    }
+  }, [draftReady, photos, status]);
+
+  // Ask for an estimate when the service, damaged glass or make change.
+  const isGlass = GLASS_SERVICES.includes(values.serviceId);
+  useEffect(() => {
+    if (!values.serviceId) return setEstimate(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetchEstimate({
+        serviceId: values.serviceId,
+        damagedParts: isGlass ? values.damagedParts : '',
+        vehicleMake: values.vehicleMake,
+        signal: controller.signal,
+      })
+        .then(setEstimate)
+        .catch(() => setEstimate(null));
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [values.serviceId, values.damagedParts, values.vehicleMake, isGlass]);
+
+  async function addPhotos(event) {
+    const files = [...(event.target.files || [])];
+    event.target.value = '';
+    const room = PHOTO_MAX_COUNT - photos.length;
+    if (!files.length || room <= 0) return;
+    setErrors((current) => ({
+      ...current,
+      photos: files.length > room ? c.photoTooMany : undefined,
+    }));
+    setPhotoBusy(true);
+    for (const file of files.slice(0, room)) {
+      try {
+        const small = await compressPhoto(file);
+        setPhotos((list) =>
+          list.length >= PHOTO_MAX_COUNT
+            ? list
+            : [
+                ...list,
+                {
+                  id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                  dataUrl: small.dataUrl,
+                  bytes: small.bytes,
+                },
+              ],
+        );
+      } catch (error) {
+        setErrors((current) => ({ ...current, photos: error.message }));
+      }
+    }
+    setPhotoBusy(false);
+  }
+
+  // Which appointment windows are already held.
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchAvailability({ signal: controller.signal })
+      .then(({ taken, schedule }) =>
+        setSlots({ state: 'ready', taken, schedule }),
+      )
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setSlots({ state: 'failed', taken: {}, schedule: DEFAULT_SCHEDULE });
+      });
+    return () => controller.abort();
+  }, [slotsVersion]);
+  // A kept or chosen window that someone else has since taken, or that the
+  // owner no longer offers, is cleared.
+  useEffect(() => {
+    const { preferredDate: d, preferredWindow: w } = values;
+    if (!w || slots.state === 'loading') return;
+    const gone = !findWindow(w, slots.schedule);
+    if (gone || (d && (slots.taken[d] || []).includes(w))) {
+      setValues((v) => ({ ...v, preferredWindow: '' }));
+      setErrors((e) => ({
+        ...e,
+        preferredWindow: gone ? c.slotChanged : c.slotTaken,
+      }));
+    }
+  }, [slots]);
+  function chooseSlot({ date, window: w }) {
+    setValues((v) => ({ ...v, preferredDate: date, preferredWindow: w }));
     setErrors((current) => {
       const next = { ...current };
-      delete next[name];
+      delete next.preferredDate;
+      delete next.preferredWindow;
       return next;
     });
     if (status === 'failed') setStatus('idle');
   }
-  const vehicleIdentifiers = [
-    values.vinNumber.trim() && `VIN Number: ${values.vinNumber.trim()}`,
-    values.plateNumber.trim() && `Plate No.: ${values.plateNumber.trim()}`,
+  const years = vehicleYears();
+  const makeIsOther = values.vehicleMake === OTHER_MAKE;
+  // Type the model when the make is not listed, the list failed, or it is not in the list.
+  const typeModel =
+    makeIsOther || models.state === 'failed' || values.vehicleModel === OTHER;
+  const modelOptions = [
+    ...new Set(
+      [...models.list, values.vehicleModel].filter((m) => m && m !== OTHER),
+    ),
+  ];
+
+  // Load models for the chosen make and year.
+  useEffect(() => {
+    const { vehicleMake: make, vehicleYear: year } = values;
+    if (!make || !year || make === OTHER_MAKE) {
+      setModels({ state: 'idle', list: [] });
+      return undefined;
+    }
+    const controller = new AbortController();
+    setModels({ state: 'loading', list: [] });
+    fetchModels(make, year, controller.signal)
+      .then((list) => setModels({ state: 'ready', list }))
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setModels({ state: 'failed', list: [] });
+      });
+    return () => controller.abort();
+  }, [values.vehicleMake, values.vehicleYear]);
+
+  // Fill year, make and model from a complete VIN.
+  useEffect(() => {
+    const vin = values.vinNumber;
+    if (!draftReady) return undefined;
+    if (!isVin(vin) || vin === lastVinRef.current) {
+      if (!isVin(vin)) setVinCheck({ state: 'idle' });
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setVinCheck({ state: 'loading' });
+      decodeVin(vin, controller.signal)
+        .then((found) => {
+          lastVinRef.current = vin;
+          const listed = vehicleMakes.includes(found.make);
+          setValues((v) => ({
+            ...v,
+            vehicleYear: found.year ? String(found.year) : v.vehicleYear,
+            vehicleMake: listed ? found.make : OTHER_MAKE,
+            vehicleModel: listed ? found.model : '',
+            vehicleOther: listed ? '' : `${found.make} ${found.model}`,
+          }));
+          setErrors((current) => {
+            const next = { ...current };
+            delete next.vehicle;
+            return next;
+          });
+          setVinCheck({ state: 'found', ...found });
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return;
+          setVinCheck({
+            state: error.status === 404 ? 'unknown' : 'failed',
+          });
+        });
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [draftReady, values.vinNumber]);
+  const hiddenStep = (name) =>
+    (stepped && fieldSteps[name] !== step) ||
+    (isEstimate && name !== 'serviceId' && name !== 'requestType');
+  const focusField = (selector) =>
+    setTimeout(() => formRef.current?.querySelector(selector)?.focus(), 0);
+  const configured = isContactConfigured();
+  function update(e) {
+    const { name } = e.target;
+    let { value } = e.target;
+    if (name === 'vinNumber') value = value.toUpperCase().replace(/\s+/g, '');
+    setValues((v) => ({
+      ...v,
+      [name]: value,
+      ...(name === 'vehicleMake' || name === 'vehicleYear'
+        ? { vehicleModel: '' }
+        : {}),
+    }));
+    setErrors((current) => {
+      const next = { ...current };
+      delete next[name];
+      if (name.startsWith('vehicle')) delete next.vehicle;
+      if (name === 'area') delete next.location;
+      return next;
+    });
+    if (status === 'failed') setStatus('idle');
+  }
+  // One readable line each for the team, built from the dropdowns.
+  const vehicleText = [
+    values.vehicleYear,
+    makeIsOther ? '' : values.vehicleMake,
+    typeModel ? values.vehicleOther.trim() : values.vehicleModel,
   ]
     .filter(Boolean)
-    .join('\n');
-  const messageMaxLength =
-    3000 - (vehicleIdentifiers.length + (vehicleIdentifiers ? 2 : 0));
+    .join(' ');
+  const vehicleComplete = Boolean(
+    values.vehicleYear &&
+    values.vehicleMake &&
+    (typeModel ? values.vehicleOther.trim() : values.vehicleModel),
+  );
+  const areaText = values.area === OTHER ? '' : values.area;
+  const locationText = [values.location.trim(), areaText]
+    .filter(Boolean)
+    .join(', ');
+  // VIN, plate and camera features go as their own fields, never inside the message.
+  const cameraFeatures =
+    vinCheck.state === 'found' && vinCheck.cameraFeatures?.length
+      ? vinCheck.cameraFeatures.join(', ')
+      : '';
+  const messageMaxLength = 3000;
   const buildPayload = () => {
-    const { vinNumber, plateNumber, ...payload } = values;
-    // Include identifiers through the existing message field without changing
-    // the working email client, endpoint, or sender configuration.
-    return {
-      ...payload,
-      message: [vehicleIdentifiers, values.message]
-        .filter(Boolean)
-        .join('\n\n'),
-    };
+    const payload = { ...values };
+    payload.vinNumber = values.vinNumber.trim();
+    payload.plateNumber = values.plateNumber.trim();
+    payload.cameraFeatures = cameraFeatures;
+    payload.vehicle = vehicleComplete ? vehicleText : '';
+    payload.location = values.location.trim() ? locationText : '';
+    // The detail only goes with Referral or Other.
+    if (!heardFromNeedsDetail(values.heardFrom)) payload.heardFromDetail = '';
+    // Urgent requests are handled as soon as possible, and quotations are booked
+    // later, so neither sends a calendar time.
+    if (noCalendar) {
+      payload.preferredDate = '';
+      payload.preferredWindow = '';
+    }
+    return payload;
   };
   function validate(payload) {
-    const nextErrors = validateContactRequest(payload);
+    const nextErrors = validateContactRequest(
+      payload,
+      Date.now(),
+      slots.schedule,
+    );
+    if (!vehicleComplete)
+      nextErrors.vehicle = makeIsOther
+        ? 'Choose the year and type your make and model.'
+        : typeModel
+          ? 'Choose the year and make, and type your model.'
+          : 'Choose your vehicle year, make, and model.';
+    if (!values.area) nextErrors.area = 'Choose your city or neighborhood.';
+    if (!values.location.trim())
+      nextErrors.location = 'Enter the street address or ZIP code.';
     if (!values.vinNumber.trim())
       nextErrors.vinNumber = 'Enter your vehicle VIN number.';
     if (!values.plateNumber.trim())
@@ -113,6 +494,13 @@ export default function BookingForm({
         }).format(new Date())
     )
       nextErrors.preferredDate = 'Choose today or a future date.';
+    if (
+      payload.preferredWindow &&
+      (slots.taken[payload.preferredDate] || []).includes(
+        payload.preferredWindow,
+      )
+    )
+      nextErrors.preferredWindow = c.slotTaken;
     return nextErrors;
   }
   function firstStepWithError(fieldErrors) {
@@ -122,6 +510,7 @@ export default function BookingForm({
     );
   }
   function goToNextStep() {
+    if (isEstimate) return navigate('/instant-quote');
     const stepErrors = Object.fromEntries(
       Object.entries(validate(buildPayload())).filter(
         ([name]) => fieldSteps[name] === step,
@@ -146,6 +535,11 @@ export default function BookingForm({
   async function submit(e) {
     e.preventDefault();
     if (pendingRef.current) return;
+    // Instant estimate opens the Omega quoter page; nothing is sent from the form.
+    if (isEstimate) {
+      navigate('/instant-quote');
+      return;
+    }
     if (stepped && step < lastStep) {
       goToNextStep();
       return;
@@ -163,10 +557,24 @@ export default function BookingForm({
     setRequestError('');
     setStatus('submitting');
     try {
-      const result = await submitContactRequest(payload);
+      const result = await submitContactRequest({
+        ...payload,
+        photos: photos.map((p) => p.dataUrl),
+      });
       setCopySent(result.copySent);
       setStatus('submitted');
+      try {
+        sessionStorage.removeItem(DRAFT_KEY);
+        sessionStorage.removeItem(PHOTO_DRAFT_KEY);
+        setPhotos([]);
+      } catch {
+        // Nothing to clear.
+      }
     } catch (error) {
+      if (error.code === 'slot_taken') {
+        setValues((v) => ({ ...v, preferredWindow: '' }));
+        setSlotsVersion((n) => n + 1);
+      }
       setErrors(error.fieldErrors || {});
       if (stepped) setStep(firstStepWithError(error.fieldErrors || {}));
       setRequestError(error.message || c.error);
@@ -218,7 +626,7 @@ export default function BookingForm({
             vehicle: 160,
             vinNumber: 17,
             plateNumber: 20,
-            location: 200,
+            location: 150,
           }[name]
         }
         min={
@@ -240,6 +648,65 @@ export default function BookingForm({
       )}
     </div>
   );
+  // A dropdown in the same style as the other fields. errorKey lets the year,
+  // make and model share the single "vehicle" error.
+  const selectField = (
+    name,
+    options,
+    {
+      placeholder,
+      hint,
+      errorKey = name,
+      showError = true,
+      disabled = false,
+      wide = false,
+    } = {},
+  ) => {
+    const invalid = Boolean(errors[errorKey]) && !values[name];
+    const describedBy =
+      [
+        hint && `${formId}-${name}-hint`,
+        errors[errorKey] && `${formId}-${errorKey}-error`,
+      ]
+        .filter(Boolean)
+        .join(' ') || undefined;
+    return (
+      <div
+        className={`form-field ${wide ? 'field-wide' : ''}`}
+        hidden={hiddenStep(name)}
+      >
+        <label htmlFor={`${formId}-${name}`}>
+          {c.labels[name]}
+          <span aria-hidden="true"> *</span>
+        </label>
+        <select
+          id={`${formId}-${name}`}
+          name={name}
+          value={values[name]}
+          onChange={update}
+          required
+          disabled={disabled}
+          aria-invalid={invalid}
+          aria-describedby={describedBy}
+        >
+          <option value="">{placeholder}</option>
+          {options}
+        </select>
+        {hint && <small id={`${formId}-${name}-hint`}>{hint}</small>}
+        {showError && errors[errorKey] && (
+          <small className="field-error" id={`${formId}-${errorKey}-error`}>
+            {errors[errorKey]}
+          </small>
+        )}
+      </div>
+    );
+  };
+  const vinMessage = {
+    loading: c.vinChecking,
+    found: vinCheck.state === 'found' && c.vinFound(vinCheck),
+    unknown: c.vinUnknown,
+    failed: c.vinFailed,
+  }[vinCheck.state];
   if (status === 'submitted')
     return (
       <div className="form-success" role="status">
@@ -357,29 +824,50 @@ export default function BookingForm({
             <legend>
               {c.labels.requestType} <span aria-hidden="true">*</span>
             </legend>
-            {Object.entries(requestTypes).map(([id, label]) => (
-              <label key={id}>
-                <input
-                  type="radio"
-                  name="requestType"
-                  value={id}
-                  checked={values.requestType === id}
-                  onChange={update}
-                  required
-                  aria-invalid={Boolean(errors.requestType)}
-                />
-                <span>{label}</span>
-              </label>
-            ))}
+            {isEstimate && (
+              <p className="appt-urgent appt-quote estimate-hint">
+                {c.estimateHint}
+              </p>
+            )}
+            {/* Most common first; the instant estimate leaves the form, so it's last. */}
+            {['appointment', 'urgent', 'quotation', 'estimate']
+              .map((id) => [id, c.typeLabels[id] || requestTypes[id]])
+              .map(([id, label]) => (
+                <label key={id}>
+                  <input
+                    type="radio"
+                    name="requestType"
+                    value={id}
+                    checked={values.requestType === id}
+                    onChange={update}
+                    required
+                    aria-invalid={Boolean(errors.requestType)}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
             {errors.requestType && (
               <small className="field-error" id={`${formId}-requestType-error`}>
                 {errors.requestType}
               </small>
             )}
           </fieldset>
-          {field('vehicle', 'text', true, c.vehicleHint)}
-          {field('vinNumber', 'text', true, c.vinHint)}
-          {field('plateNumber', 'text', true, c.plateHint)}
+          {selectField(
+            'area',
+            <>
+              {areaGroups.map((group) => (
+                <optgroup key={group.name} label={group.name}>
+                  {group.options.map((place) => (
+                    <option key={place} value={place}>
+                      {place}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+              <option value={OTHER}>{c.otherArea}</option>
+            </>,
+            { placeholder: c.selectArea, hint: c.areaHint },
+          )}
           {field(
             'location',
             'text',
@@ -388,10 +876,297 @@ export default function BookingForm({
               ? 'Map pin coordinates are included. Add the street address or ZIP code to help us confirm your visit.'
               : c.locationHint,
           )}
+          <div
+            className="form-field field-wide"
+            hidden={hiddenStep('vinNumber')}
+          >
+            <label htmlFor={`${formId}-vinNumber`}>
+              {c.labels.vinNumber}
+              <span aria-hidden="true"> *</span>
+            </label>
+            <input
+              id={`${formId}-vinNumber`}
+              name="vinNumber"
+              type="text"
+              required
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck="false"
+              value={values.vinNumber}
+              onChange={update}
+              maxLength={17}
+              aria-invalid={Boolean(errors.vinNumber)}
+              aria-describedby={`${formId}-vinNumber-hint ${formId}-vinNumber-status${errors.vinNumber ? ` ${formId}-vinNumber-error` : ''}`}
+            />
+            <small id={`${formId}-vinNumber-hint`}>{c.vinHint}</small>
+            <small
+              id={`${formId}-vinNumber-status`}
+              className={`vin-status vin-status-${vinCheck.state}`}
+              role="status"
+            >
+              {vinMessage || ''}
+              {vinCheck.state === 'found' && vinCheck.cameraFeatures?.length ? (
+                <span className="vin-camera">{c.vinCamera}</span>
+              ) : null}
+            </small>
+            {errors.vinNumber && (
+              <small className="field-error" id={`${formId}-vinNumber-error`}>
+                {errors.vinNumber}
+              </small>
+            )}
+          </div>
+          {selectField(
+            'vehicleYear',
+            years.map((year) => (
+              <option key={year} value={year}>
+                {year}
+              </option>
+            )),
+            {
+              placeholder: c.selectYear,
+              errorKey: 'vehicle',
+              showError: false,
+            },
+          )}
+          {selectField(
+            'vehicleMake',
+            <>
+              {vehicleMakes.map((make) => (
+                <option key={make} value={make}>
+                  {make}
+                </option>
+              ))}
+              <option value={OTHER_MAKE}>{c.otherMake}</option>
+            </>,
+            {
+              placeholder: c.selectMake,
+              errorKey: 'vehicle',
+              showError: false,
+            },
+          )}
+          {!makeIsOther &&
+            selectField(
+              'vehicleModel',
+              <>
+                {modelOptions.map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+                {values.vehicleMake && values.vehicleYear && (
+                  <option value={OTHER}>{c.otherModel}</option>
+                )}
+              </>,
+              {
+                placeholder:
+                  models.state === 'loading' ? c.loadingModels : c.selectModel,
+                hint:
+                  models.state === 'failed' ? c.modelsUnavailable : undefined,
+                errorKey: 'vehicle',
+                showError: !typeModel,
+                disabled:
+                  !values.vehicleMake ||
+                  !values.vehicleYear ||
+                  models.state === 'loading' ||
+                  models.state === 'failed',
+                wide: !typeModel,
+              },
+            )}
+          {typeModel && (
+            <div
+              className={`form-field ${makeIsOther ? 'field-wide' : ''}`}
+              hidden={hiddenStep('vehicleOther')}
+            >
+              <label htmlFor={`${formId}-vehicleOther`}>
+                {makeIsOther
+                  ? c.labels.vehicleOtherMake
+                  : c.labels.vehicleOtherModel}
+                <span aria-hidden="true"> *</span>
+              </label>
+              <input
+                id={`${formId}-vehicleOther`}
+                name="vehicleOther"
+                type="text"
+                required
+                autoComplete="off"
+                maxLength={120}
+                value={values.vehicleOther}
+                onChange={update}
+                aria-invalid={
+                  Boolean(errors.vehicle) && !values.vehicleOther.trim()
+                }
+                aria-describedby={`${formId}-vehicleOther-hint${errors.vehicle ? ` ${formId}-vehicle-error` : ''}`}
+              />
+              <small id={`${formId}-vehicleOther-hint`}>
+                {makeIsOther ? c.otherMakeHint : c.otherModelHint}
+              </small>
+              {errors.vehicle && (
+                <small className="field-error" id={`${formId}-vehicle-error`}>
+                  {errors.vehicle}
+                </small>
+              )}
+            </div>
+          )}
+          {field('plateNumber', 'text', true, c.plateHint)}
+          {isGlass && (
+            <div
+              className="form-field field-wide dmg-field"
+              hidden={hiddenStep('damagedParts')}
+            >
+              <p className="photo-label" id={`${formId}-damage-label`}>
+                {c.labels.damagedParts}
+                <span className="label-optional"> (optional)</span>
+              </p>
+              <DamagePicker
+                id={`${formId}-damage`}
+                parts={values.damagedParts}
+                type={values.damageType}
+                size={values.damageSize}
+                onChange={(patch) => setValues((v) => ({ ...v, ...patch }))}
+              />
+              {(errors.damagedParts ||
+                errors.damageType ||
+                errors.damageSize) && (
+                <small className="field-error" role="alert">
+                  {errors.damagedParts ||
+                    errors.damageType ||
+                    errors.damageSize}
+                </small>
+              )}
+            </div>
+          )}
           {field('fullName', 'text', true)}
           {field('phone', 'tel', true)}
           {field('email', 'email', true)}
-          {field('preferredDate', 'date', false, c.dateHint)}
+          <div className="form-field" hidden={hiddenStep('heardFrom')}>
+            <label htmlFor={`${formId}-heardFrom`}>
+              {c.labels.heardFrom}
+              <span className="label-optional"> (optional)</span>
+            </label>
+            <select
+              id={`${formId}-heardFrom`}
+              name="heardFrom"
+              value={values.heardFrom}
+              onChange={update}
+              aria-invalid={Boolean(errors.heardFrom)}
+              aria-describedby={
+                errors.heardFrom ? `${formId}-heardFrom-error` : undefined
+              }
+            >
+              <option value="">{c.heardFromPlaceholder}</option>
+              {Object.entries(heardFromOptions).map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            {errors.heardFrom && (
+              <small className="field-error" id={`${formId}-heardFrom-error`}>
+                {errors.heardFrom}
+              </small>
+            )}
+          </div>
+          {heardFromNeedsDetail(values.heardFrom) && (
+            <div className="form-field" hidden={hiddenStep('heardFromDetail')}>
+              <label htmlFor={`${formId}-heardFromDetail`}>
+                {values.heardFrom === 'other'
+                  ? c.labels.heardFromOther
+                  : c.labels.heardFromReferral}
+                {values.heardFrom === 'other' ? (
+                  <span aria-hidden="true"> *</span>
+                ) : (
+                  <span className="label-optional"> (optional)</span>
+                )}
+              </label>
+              <input
+                id={`${formId}-heardFromDetail`}
+                name="heardFromDetail"
+                type="text"
+                required={values.heardFrom === 'other'}
+                autoComplete="off"
+                maxLength={120}
+                placeholder={
+                  values.heardFrom === 'other'
+                    ? c.heardFromOtherPlaceholder
+                    : c.heardFromReferralPlaceholder
+                }
+                value={values.heardFromDetail}
+                onChange={update}
+                aria-invalid={Boolean(errors.heardFromDetail)}
+                aria-describedby={
+                  errors.heardFromDetail
+                    ? `${formId}-heardFromDetail-error`
+                    : undefined
+                }
+              />
+              {errors.heardFromDetail && (
+                <small
+                  className="field-error"
+                  id={`${formId}-heardFromDetail-error`}
+                >
+                  {errors.heardFromDetail}
+                </small>
+              )}
+            </div>
+          )}
+          <div
+            className="form-field field-wide appt-field"
+            hidden={hiddenStep('preferredWindow')}
+          >
+            <p className="appt-label" id={`${formId}-slot-label`}>
+              {c.labels.preferredWindow}
+              {needsSlot ? (
+                <span aria-hidden="true"> *</span>
+              ) : (
+                !noCalendar && (
+                  <span className="appt-optional"> (optional)</span>
+                )
+              )}
+            </p>
+            {isUrgent ? (
+              <p className="appt-urgent">{c.urgentNote}</p>
+            ) : isQuotation ? (
+              <p className="appt-urgent appt-quote">
+                {c.quotationNote}{' '}
+                <Link to="/instant-quote">{c.instantQuoteLink}</Link>
+              </p>
+            ) : (
+              <>
+                <small id={`${formId}-slot-hint`}>{c.scheduleHint}</small>
+                <AppointmentPicker
+                  id={`${formId}-slot`}
+                  date={values.preferredDate}
+                  window={values.preferredWindow}
+                  taken={slots.taken}
+                  schedule={slots.schedule}
+                  status={slots.state}
+                  required={needsSlot}
+                  invalid={Boolean(
+                    errors.preferredWindow || errors.preferredDate,
+                  )}
+                  describedBy={[
+                    `${formId}-slot-label`,
+                    `${formId}-slot-hint`,
+                    (errors.preferredWindow || errors.preferredDate) &&
+                      `${formId}-slot-error`,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  onChange={chooseSlot}
+                />
+              </>
+            )}
+            {!noCalendar &&
+              (errors.preferredWindow || errors.preferredDate) && (
+                <small
+                  className="field-error"
+                  id={`${formId}-slot-error`}
+                  role="alert"
+                >
+                  {errors.preferredWindow || errors.preferredDate}
+                </small>
+              )}
+          </div>
           <div className="form-field field-wide" hidden={hiddenStep('message')}>
             <label htmlFor={`${formId}-message`}>{c.labels.message}</label>
             <textarea
@@ -409,6 +1184,103 @@ export default function BookingForm({
             {errors.message && (
               <small className="field-error" id={`${formId}-message-error`}>
                 {errors.message}
+              </small>
+            )}
+          </div>
+          {estimate && (
+            <div
+              className="form-field field-wide estimate-box"
+              hidden={hiddenStep('photos')}
+              aria-live="polite"
+            >
+              <p className="estimate-title">
+                Estimated price{' '}
+                <span>
+                  {rangeText(estimate.total.low, estimate.total.high)}
+                </span>
+              </p>
+              <ul>
+                {estimate.lines.map((line, i) => (
+                  <li key={i}>
+                    <span>{line.label}</span>
+                    <span>{rangeText(line.low, line.high)}</span>
+                  </li>
+                ))}
+                {estimate.tax.rate > 0 && (
+                  <li>
+                    <span>Tax ({estimate.tax.rate}%)</span>
+                    <span>
+                      {rangeText(estimate.tax.low, estimate.tax.high)}
+                    </span>
+                  </li>
+                )}
+              </ul>
+              <small>{c.estimateNote}</small>
+            </div>
+          )}
+          <div
+            className="form-field field-wide photo-field"
+            hidden={hiddenStep('photos')}
+          >
+            <p className="photo-label" id={`${formId}-photos-label`}>
+              {c.labels.photos}
+              <span className="label-optional"> (optional)</span>
+            </p>
+            <small id={`${formId}-photos-hint`}>{c.photoHint}</small>
+            <div className="photo-grid">
+              {photos.map((photo, i) => (
+                <figure className="photo-thumb" key={photo.id}>
+                  <img src={photo.dataUrl} alt={`Damage photo ${i + 1}`} />
+                  <figcaption>{sizeText(photo.bytes)}</figcaption>
+                  <button
+                    type="button"
+                    className="photo-remove"
+                    aria-label={`Remove photo ${i + 1}`}
+                    onClick={() =>
+                      setPhotos((list) => list.filter((p) => p.id !== photo.id))
+                    }
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </figure>
+              ))}
+              {photos.length < PHOTO_MAX_COUNT && (
+                <label className={`photo-add${photoBusy ? ' is-busy' : ''}`}>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="sr-only"
+                    disabled={photoBusy}
+                    onChange={addPhotos}
+                    aria-describedby={`${formId}-photos-label ${formId}-photos-hint${errors.photos ? ` ${formId}-photos-error` : ''}`}
+                  />
+                  {photoBusy ? (
+                    <LoaderCircle
+                      className="spin"
+                      size={22}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Camera size={22} aria-hidden="true" />
+                  )}
+                  <span>
+                    {photoBusy
+                      ? c.photoBusy
+                      : photos.length
+                        ? c.photoMore
+                        : c.photoAdd}
+                  </span>
+                </label>
+              )}
+            </div>
+            {errors.photos && (
+              <small
+                className="field-error"
+                id={`${formId}-photos-error`}
+                role="alert"
+              >
+                {errors.photos}
               </small>
             )}
           </div>
@@ -453,7 +1325,7 @@ export default function BookingForm({
               </button>
             )}
             <button className="button button-primary">
-              {c.next}
+              {isEstimate ? c.estimateGo : c.next}
               <ArrowUpRight size={18} />
             </button>
           </div>
@@ -472,7 +1344,7 @@ export default function BookingForm({
             )}
             <button
               className="button button-primary form-submit"
-              disabled={!configured || status === 'submitting'}
+              disabled={(!configured && !isEstimate) || status === 'submitting'}
             >
               {status === 'submitting' ? (
                 <>
@@ -481,7 +1353,7 @@ export default function BookingForm({
                 </>
               ) : (
                 <>
-                  {c.submit}
+                  {isEstimate ? c.estimateGo : c.submit}
                   <ArrowUpRight size={18} />
                 </>
               )}

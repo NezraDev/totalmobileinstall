@@ -1,3 +1,9 @@
+import publishedSchedule from './publishedSchedule.js';
+import { openingHours, readSchedule } from './schedule.js';
+
+// Opening hours follow the booking schedule from admin Settings (see publishedSchedule.js).
+const opening = openingHours(readSchedule(publishedSchedule));
+
 export const business = {
   name: 'Total Mobile Install',
   fullName: 'Total Mobile Install Auto Glass and Tint',
@@ -127,9 +133,8 @@ export const business = {
     },
   ],
   timezone: 'America/Chicago',
-  hours: [
-    { days: 'Monday to Friday', time: '7 AM to 5 PM' },
-  ],
+  hours: [{ days: opening.dayText, time: opening.timeText }],
+  opening,
   logo: '/images/brand/logo.png',
   icon: '/images/brand/icon.png',
   brand: {
@@ -139,6 +144,9 @@ export const business = {
   },
   reviewUrl:
     'https://www.google.com/maps/place/Total+Mobile+Install+Auto+Glass+and+Tint/@29.9464667,-90.0938431,17z/data=!4m8!3m7!1s0x493a95c04bad32d5:0x7af46dc6878e5764!8m2!3d29.961368!4d-90.0901481!9m1!1b1!16s%2Fg%2F11rwp7r2nc?entry=ttu&g_ep=EgoyMDI2MTAxMy4wIKXMDSoASAFQAw%3D%3D',
+  // Links that open the "write a review" step, used in the thank-you email after a job.
+  googleReviewUrl: 'https://g.page/r/CWRXjofGbfR6EBM/review',
+  facebookReviewUrl: 'https://www.facebook.com/totalmobileinstall/',
   // Google Maps listing, linked as the schema hasMap.
   mapsUrl: 'https://maps.app.goo.gl/RwCt2X5jmooMkDi8A',
   socialProfiles: [

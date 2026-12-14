@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "dev:all": "node scripts/dev-all.mjs",
-    "build": "node scripts/build.mjs",
+    "build": "node scripts/sync-hours.mjs && node scripts/build-admin-css.mjs && node scripts/build.mjs",
+    "build:admin-css": "node scripts/build-admin-css.mjs",
     "preview": "node scripts/preview.mjs",
     "check:seo": "node scripts/seo-check.mjs",
     "test:seo-browser": "node scripts/seo-browser-check.mjs",
@@ -16,6 +17,8 @@
     "test:email": "node scripts/email-server-check.mjs",
     "test:chatbot": "node scripts/chatbot-check.mjs",
     "test:backend": "node scripts/backend-check.mjs",
+    "test:admin-browser": "node scripts/admin-browser-check.mjs",
+    "test:form-browser": "node scripts/form-browser-check.mjs",
     "admin:hash": "node scripts/hash-admin-password.mjs"
   },
   "dependencies": {
@@ -25,13 +28,18 @@
     "nodemailer": "^10.3.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router-dom": "^7.0.0"
+    "react-router-dom": "^7.0.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/poppins": "^5.3.1",
     "@playwright/test": "^1.64.1",
+    "@tailwindcss/cli": "^4.3.5",
     "@vitejs/plugin-react": "^5.0.0",
     "esbuild": "^0.28.2",
     "prettier": "^3.9.10",
+    "tailwindcss": "^4.3.5",
     "vite": "^7.0.0"
   }
 }

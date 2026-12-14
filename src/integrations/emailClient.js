@@ -44,6 +44,8 @@ export async function submitContactRequest(payload, { signal } = {}) {
     );
   }
   const values = normalizedPayload(payload);
+  // Already-compressed damage photos (photoCompress.js), sent as data URLs.
+  const photos = Array.isArray(payload.photos) ? payload.photos.slice(0, 4) : [];
   const fieldErrors = validateContactRequest(values);
   if (Object.keys(fieldErrors).length) {
     throw new ContactRequestError(
@@ -73,15 +75,15 @@ export async function submitContactRequest(payload, { signal } = {}) {
       credentials: 'omit',
       cache: 'no-store',
       signal: controller.signal,
-      body: JSON.stringify({ schemaVersion: 1, ...values }),
+      body: JSON.stringify({ schemaVersion: 1, ...values, ...(photos.length ? { photos } : {}) }),
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.accepted !== true) {
       const safeFieldErrors = {};
-      if (response.status === 400 || response.status === 422) {
+      if ([400, 409, 422].includes(response.status)) {
         for (const [key, value] of Object.entries(result?.fieldErrors || {})) {
           if (
-            Object.hasOwn(limits, key) &&
+            (Object.hasOwn(limits, key) || key === 'photos') &&
             typeof value === 'string' &&
             value.length <= 200
           )
@@ -91,8 +93,14 @@ export async function submitContactRequest(payload, { signal } = {}) {
       throw new ContactRequestError(
         response.status === 429
           ? 'Too many requests. Please wait a moment or call us.'
-          : 'Your request could not be accepted. Your details are still here. Please try again or call us.',
-        response.status === 429 ? 'rate_limited' : 'request_failed',
+          : response.status === 409
+            ? 'That time was just taken. Choose another window. Your other details are still here.'
+            : 'Your request could not be accepted. Your details are still here. Please try again or call us.',
+        response.status === 429
+          ? 'rate_limited'
+          : response.status === 409
+            ? 'slot_taken'
+            : 'request_failed',
         safeFieldErrors,
       );
     }

@@ -17,6 +17,9 @@ const TOKEN_FIELDS = [
   'vehicle',
   'location',
   'preferredDate',
+  'preferredWindow',
+  'heardFrom',
+  'heardFromDetail',
 ];
 
 export const requestActions = {

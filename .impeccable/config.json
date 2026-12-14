@@ -13,6 +13,12 @@
         ],
         "createdAt": "2026-11-05T06:29:30.180Z",
         "reason": "Intentional crystal headline effect from the original design the owner chose to keep (reverted to original look; SEO_TOP1_PROMPT.md rule: keep the crystal headline). Phase 1 edit only changed line wrapping."
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-13T04:19:47.215Z",
+        "reason": "user confirmed: user asked for an Inter and Poppins combination for the admin page"
       }
     ]
   }

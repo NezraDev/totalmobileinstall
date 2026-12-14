@@ -1,10 +1,18 @@
 import { createHash } from 'node:crypto';
+import { HOLDING_STATUSES } from '../src/content/schedule.js';
 
 /**
  * Tiny Supabase (PostgREST) client for server code only. Uses the service role key,
  * which must never reach the browser. Returns null when Supabase is not configured,
  * so local development and the tests keep working without a database.
  */
+export const SEARCH_COLUMNS = ['full_name', 'email', 'phone', 'vehicle', 'location'];
+/** Keeps only safe characters for a PostgREST ilike search (no commas, quotes or brackets). */
+export const cleanSearch = (value) =>
+  String(value || '')
+    .replace(/[^\p{L}\p{N} @.+\-]/gu, '')
+    .trim()
+    .slice(0, 60);
 export const REQUEST_STATUSES = ['new', 'contacted', 'booked', 'closed', 'spam'];
 
 export function createDb(env = process.env, request = fetch) {
@@ -28,7 +36,12 @@ export function createDb(env = process.env, request = fetch) {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    if (!response.ok) throw new Error(`Supabase status ${response.status}`);
+    if (!response.ok) {
+      const error = new Error(`Supabase status ${response.status}`);
+      // 409 = a unique rule refused the row (for example a time window already held).
+      error.status = response.status;
+      throw error;
+    }
     const text = await response.text();
     return {
       data: text ? JSON.parse(text) : null,
@@ -36,9 +49,68 @@ export function createDb(env = process.env, request = fetch) {
     };
   }
 
+  // Private file storage (Supabase Storage) for request photos.
+  const storageUrl = (bucket, path, read = false) =>
+    `${url}/storage/v1/object/${read ? 'authenticated/' : ''}${bucket}/${path.split('/').map(encodeURIComponent).join('/')}`;
+
   return {
+    async uploadPhoto(path, bytes, type, bucket = 'request-photos') {
+      const response = await request(storageUrl(bucket, path), {
+        method: 'POST',
+        signal: AbortSignal.timeout(15000),
+        headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': type, 'x-upsert': 'true', 'Cache-Control': '3600' },
+        body: bytes,
+      });
+      if (!response.ok) throw Object.assign(new Error(`Supabase storage status ${response.status}`), { status: response.status });
+    },
+    /** { bytes, type } or null when the file isn't there. */
+    async downloadPhoto(path, bucket = 'request-photos') {
+      const response = await request(storageUrl(bucket, path, true), {
+        signal: AbortSignal.timeout(15000),
+        headers: { apikey: key, Authorization: `Bearer ${key}` },
+      });
+      if (response.status === 404 || response.status === 400) return null;
+      if (!response.ok) throw Object.assign(new Error(`Supabase storage status ${response.status}`), { status: response.status });
+      return { bytes: Buffer.from(await response.arrayBuffer()), type: response.headers.get('content-type') || 'image/webp' };
+    },
+    // Generic table helpers. Filters use PostgREST syntax, e.g. { email: 'eq.a@b.c' }.
+    async select(table, filters = {}, { order, limit } = {}) {
+      const query = { select: '*', ...filters };
+      if (order) query.order = order;
+      if (limit) query.limit = String(limit);
+      return (await call(table, { query })).data || [];
+    },
+    async insert(table, row, { upsertOn } = {}) {
+      const { data } = await call(table, {
+        method: 'POST',
+        prefer: upsertOn
+          ? 'return=representation,resolution=merge-duplicates'
+          : 'return=representation',
+        query: upsertOn ? { on_conflict: upsertOn } : {},
+        body: row,
+      });
+      return data?.[0] || null;
+    },
+    async update(table, filters, patch) {
+      const { data } = await call(table, {
+        method: 'PATCH',
+        prefer: 'return=representation',
+        query: filters,
+        body: patch,
+      });
+      return data || [];
+    },
+    async remove(table, filters) {
+      const { data } = await call(table, {
+        method: 'DELETE',
+        prefer: 'return=representation',
+        query: filters,
+      });
+      return data || [];
+    },
+
     /** Saves a validated request and returns its id. */
-    async insertRequest(values) {
+    async insertRequest(values, extra = {}) {
       const { data } = await call('requests', {
         method: 'POST',
         prefer: 'return=representation',
@@ -52,12 +124,38 @@ export function createDb(env = process.env, request = fetch) {
           vehicle: values.vehicle,
           location: values.location,
           preferred_date: values.preferredDate || null,
+          preferred_window: values.preferredWindow || null,
           message: values.message || null,
+          heard_from: values.heardFrom || null,
+          heard_from_detail: values.heardFromDetail || null,
+          damaged_parts: values.damagedParts ? values.damagedParts.split(',') : [],
+          damage_type: values.damageType || null,
+          damage_size: values.damageSize || null,
+          vehicle_make: values.vehicleMake || null,
+          vin_number: values.vinNumber || null,
+          plate_number: values.plateNumber || null,
+          camera_features: values.cameraFeatures || null,
+          ...extra,
         },
       });
       const id = data?.[0]?.id;
       if (typeof id !== 'string') throw new Error('Supabase returned no id');
       return id;
+    },
+
+    /** Requests holding a time window between two dates (inclusive), oldest first. */
+    async listAppointments({ from, to, columns = '*' }) {
+      const { data } = await call('requests', {
+        query: {
+          select: columns,
+          and: `(preferred_date.gte.${from},preferred_date.lte.${to})`,
+          preferred_window: 'not.is.null',
+          status: `in.(${HOLDING_STATUSES.join(',')})`,
+          order: 'preferred_date.asc,preferred_window.asc',
+          limit: '1000',
+        },
+      });
+      return data || [];
     },
 
     async updateRequest(id, patch) {
@@ -70,7 +168,7 @@ export function createDb(env = process.env, request = fetch) {
       return data?.[0] || null;
     },
 
-    async listRequests({ status, limit = 50, offset = 0 } = {}) {
+    async listRequests({ status, search, limit = 50, offset = 0 } = {}) {
       const query = {
         select: '*',
         order: 'created_at.desc',
@@ -78,6 +176,9 @@ export function createDb(env = process.env, request = fetch) {
         offset: String(offset),
       };
       if (status) query.status = `eq.${status}`;
+      const term = cleanSearch(search);
+      if (term)
+        query.or = `(${SEARCH_COLUMNS.map((c) => `${c}.ilike."*${term}*"`).join(',')})`;
       const { data, range } = await call('requests', {
         query,
         prefer: 'count=exact',
@@ -87,6 +188,16 @@ export function createDb(env = process.env, request = fetch) {
         rows: data || [],
         total: Number.isFinite(total) ? total : null,
       };
+    },
+
+    /** Number of rows matching the filters, without fetching them. */
+    async count(table, filters = {}) {
+      const { range } = await call(table, {
+        query: { select: 'id', limit: '1', ...filters },
+        prefer: 'count=exact',
+      });
+      const total = Number(range?.split('/')[1]);
+      return Number.isFinite(total) ? total : 0;
     },
 
     /** Records one hit and returns how many hits this key had inside the window. */

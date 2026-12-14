@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import {
@@ -18,6 +19,18 @@ import {
   requestActions,
 } from './requestActions.mjs';
 import { createDb, createLimiter } from './db.mjs';
+import { loadSchedule } from './schedule.mjs';
+import { readPhotos, storePhotos } from './photos.mjs';
+import { loadPriceBook } from './pricing.mjs';
+import { estimateFor } from '../src/content/pricing.js';
+import { readParts } from '../src/content/damage.js';
+
+// Up to 4 compressed photos travel with the request; everything else stays under 16 KB.
+const MAX_BODY = 1_700_000;
+const MAX_FIELDS = 16384;
+
+/** Where new requests and team notices go. */
+export const TEAM_TO = ['quotes@totalmobileglass.com', 'amartin@totalmobileglass.com'];
 
 export const RESEND_FROM =
   'Total Mobile Install <amartin@totalmobileinstall.com>';
@@ -110,6 +123,7 @@ export function createContactHandler({
         },
         service,
         receivedAt: now(),
+        schedule: await loadSchedule(db),
       });
       const response = await send('https://api.resend.com/emails', {
         method: 'POST',
@@ -122,7 +136,7 @@ export function createContactHandler({
         },
         body: JSON.stringify({
           from: RESEND_FROM,
-          to: ['quotes@totalmobileglass.com', 'amartin@totalmobileglass.com'],
+          to: TEAM_TO,
           reply_to: payload.values.email,
           ...email,
         }),
@@ -197,7 +211,7 @@ export function createContactHandler({
     let payload;
     try {
       const text = await request.text();
-      if (Buffer.byteLength(text) > 16384)
+      if (Buffer.byteLength(text) > MAX_BODY)
         return reply(413, { accepted: false });
       payload = JSON.parse(text);
     } catch {
@@ -213,8 +227,16 @@ export function createContactHandler({
     )
       return reply(400, { accepted: false });
     if (payload.website) return reply(422, { accepted: false });
+    const { photos: rawPhotos, ...fields } = payload;
+    if (Buffer.byteLength(JSON.stringify(fields)) > MAX_FIELDS)
+      return reply(413, { accepted: false });
+    const photos = readPhotos(rawPhotos);
+    if (photos.error)
+      return reply(422, { accepted: false, fieldErrors: { photos: photos.error } });
     const values = normalizedPayload(payload);
-    const fieldErrors = validateContactRequest(values);
+    // The owner's current booking schedule (admin Settings), or the defaults.
+    const schedule = await loadSchedule(db);
+    const fieldErrors = validateContactRequest(values, now(), schedule);
     if (values.preferredDate) {
       const today = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'America/Chicago',
@@ -241,13 +263,53 @@ export function createContactHandler({
     )
       return reply(429, { accepted: false });
     const service = findService(values.serviceId);
+    // The same estimate the customer saw (from the owner's price book), kept with the request.
+    const estimate = estimateFor(await loadPriceBook(db), {
+      serviceId: values.serviceId,
+      parts: readParts(values.damagedParts),
+      make: values.vehicleMake,
+    });
     // Save first: if the email fails, the lead is still in the database for the team.
-    const savedId = await saveSafely('Request could not be saved', () =>
-      db.insertRequest(values),
-    );
+    // Saving also holds the time window; the database refuses a window already held.
+    let savedId = null;
+    if (db) {
+      try {
+        savedId = await db.insertRequest(values, estimate ? { estimate } : {});
+      } catch (error) {
+        if (error?.status === 409 && values.preferredWindow)
+          return reply(409, {
+            accepted: false,
+            fieldErrors: {
+              preferredWindow:
+                'Someone just requested that time. Choose another window.',
+            },
+          });
+        console.error('[contact] Request could not be saved', {
+          errorType:
+            error && typeof error.name === 'string' ? error.name : 'unknown',
+        });
+      }
+    }
+    // Photos go to private storage once the request has its id.
+    if (savedId && photos.list.length) {
+      const paths = await storePhotos(db, savedId, photos.list);
+      if (paths.length)
+        await saveSafely('Photo list could not be saved', () =>
+          db.updateRequest(savedId, { photos: paths }),
+        );
+    }
     const savedReply = () =>
       reply(202, { accepted: true, requestId: savedId, copySent: false });
-    const email = buildRequestEmail({ values, service, receivedAt: now() });
+    const email = buildRequestEmail({
+      values,
+      service,
+      receivedAt: now(),
+      schedule,
+      photoCount: photos.list.length,
+      estimate,
+      // Straight to the request in admin, when it was saved.
+      adminUrl: savedId ? `${String(env.ADMIN_BASE_URL || requestOrigin).replace(/\/+$/, '')}/admin/request/${savedId}` : '',
+    });
     // Stable for identical submissions within a 15-minute window; provider deduplicates retries.
     const idempotencyKey = createHash('sha256')
       .update(JSON.stringify(values) + Math.floor(now() / 900000))
@@ -263,9 +325,18 @@ export function createContactHandler({
         },
         body: JSON.stringify({
           from: RESEND_FROM,
-          to: ['quotes@totalmobileglass.com', 'amartin@totalmobileglass.com'],
+          to: TEAM_TO,
           reply_to: values.email,
           ...email,
+          // The customer's photos, so the team can see the damage from the email.
+          ...(photos.list.length
+            ? {
+                attachments: photos.list.map((photo, i) => ({
+                  filename: `photo-${i + 1}.${photo.ext}`,
+                  content: photo.bytes.toString('base64'),
+                })),
+              }
+            : {}),
         }),
       });
       const result = await response.json().catch(() => null);
@@ -302,6 +373,8 @@ export function createContactHandler({
                 ...buildCustomerCopyEmail({
                   values,
                   service,
+                  schedule,
+                  estimate,
                   actionLinks: Object.fromEntries(
                     Object.keys(requestActions).map((action) => [
                       action,
@@ -343,21 +416,65 @@ export function createContactHandler({
   };
 }
 
-export function startContactServer(env = process.env) {
-  const handle = createContactHandler({
+export async function startContactServer(env = process.env) {
+  const contact = createContactHandler({
     env: {
       ACTION_BASE_URL: `http://localhost:${env.PORT || 3001}`,
       ...env,
     },
   });
+  // Local only: also serve the admin page, vehicle lookups and availability (separate Netlify Functions in production).
+  // The website runs on the Vite dev server locally (npm run dev:all, port 5173),
+  // so quote booking links must point there, not at this API server.
+  const siteUrl = String(env.LOCAL_SITE_URL || 'http://localhost:5173').replace(/\/+$/, '');
+  const { createAdminHandler } = await import('./admin.mjs');
+  const admin = createAdminHandler({ env: { QUOTE_BASE_URL: siteUrl, ...env } });
+  const { createVehicleHandler } = await import('./vehicles.mjs');
+  const vehicles = createVehicleHandler({ env });
+  const { createAvailabilityHandler } = await import('./availability.mjs');
+  const availability = createAvailabilityHandler({ env });
+  const { createQuoteHandler } = await import('./quote.mjs');
+  const quote = createQuoteHandler({ env });
+  const { createEstimateHandler } = await import('./estimate.mjs');
+  const estimates = createEstimateHandler({ env });
+  const handle = (request, ip) => {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    // A booking link that points at this server: send it on to the website page.
+    if (path === '/book-appointment')
+      return new Response(null, { status: 302, headers: { Location: `${siteUrl}/book-appointment${url.search}` } });
+    if (path.startsWith('/api/vehicles/')) return vehicles(request, ip);
+    if (path === '/api/availability') return availability(request, ip);
+    if (path === '/api/quote' || path === '/api/quote/book') return quote(request, ip);
+    if (path === '/api/estimate') return estimates(request, ip);
+    return path === '/admin' || path.startsWith('/admin/') || path.startsWith('/api/admin/')
+      ? admin(request, ip)
+      : contact(request, ip);
+  };
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://contact.internal');
+    // Use the address the browser used, so the admin page's same-origin check matches.
+    const host = /^[\w.-]+(:\d+)?$/.test(req.headers.host || '') ? req.headers.host : 'localhost';
+    const url = new URL(req.url, `http://${host}`);
+    // Local only: the photos, icon and fonts the admin page uses (Netlify serves these in production).
+    const asset = url.pathname.match(/^\/((?:images\/(?:brand|services)|fonts\/admin)\/[\w.-]+\.(webp|png|woff2))$/);
+    if (asset && req.method === 'GET') {
+      try {
+        const file = await readFile(new URL(`../public/${asset[1]}`, import.meta.url));
+        const type = { webp: 'image/webp', png: 'image/png', woff2: 'font/woff2' }[asset[2]];
+        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
+        res.end(file);
+      } catch {
+        res.writeHead(404);
+        res.end();
+      }
+      return;
+    }
     try {
       let bytes = 0;
       const chunks = [];
       for await (const chunk of req) {
         bytes += chunk.length;
-        if (bytes > 16384) {
+        if (bytes > MAX_BODY) {
           res.writeHead(413, { 'Content-Type': 'application/json' });
           res.end('{"accepted":false}');
           return;
@@ -373,7 +490,8 @@ export function startContactServer(env = process.env) {
       });
       const response = await handle(request, req.socket.remoteAddress);
       res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(await response.text());
+      // Bytes, not text: request photos are images.
+      res.end(Buffer.from(await response.arrayBuffer()));
     } catch {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end('{"accepted":false}');

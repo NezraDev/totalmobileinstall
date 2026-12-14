@@ -13,13 +13,10 @@ export const data = {
   title: 'Let us take care of it.',
   description:
     'Tell us what your vehicle needs. Our team can help confirm the service and next steps.',
-  formHeading: 'Request your service',
+  formHeading: 'Request your quote',
   formDescription:
-    'A few details help us understand what your vehicle needs. Your preferred date is a request. Our team will confirm the time with you.',
+    'Tell us about the damage and your vehicle. We send your quote first; once you agree on the price, you book your day and time from the quote email.',
   image: photos.glassWork,
-  helpHeading: 'Prefer a conversation?',
-  helpCopy:
-    'Call or email us to discuss your vehicle and ask about mobile service.',
   phone: business.phone,
   phoneHref: business.phoneHref,
   email: business.email,

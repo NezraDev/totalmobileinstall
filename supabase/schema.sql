@@ -98,6 +98,25 @@ alter table requests add column if not exists rebook_v text;
 alter table requests add column if not exists vin_number text;
 alter table requests add column if not exists plate_number text;
 alter table requests add column if not exists camera_features text;
+
+-- Unfinished requests ("Didn't finish"): saved after the form's contact step so the
+-- team can call back. Only the server (service role) reads or writes this table.
+create table if not exists request_leads (
+  id            uuid primary key default gen_random_uuid(),
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  full_name     text not null,
+  phone         text not null,
+  location      text,
+  service_id    text,
+  request_type  text,
+  key_hash      text not null,
+  completed_at  timestamptz,
+  request_id    uuid,
+  dismissed_at  timestamptz
+);
+create index if not exists request_leads_open_idx on request_leads (created_at desc) where completed_at is null and dismissed_at is null;
+alter table request_leads enable row level security;
 alter table requests add column if not exists rebook_reason text;
 alter table requests add column if not exists rebook_sent_at timestamptz;
 alter table requests add column if not exists review_sent_at timestamptz;

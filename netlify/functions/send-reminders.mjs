@@ -4,7 +4,7 @@
 // Netlify only runs scheduled functions on the published production deploy.
 import { createDb } from '../../server/db.mjs';
 import { defaultMailer } from '../../server/admin.mjs';
-import { sendQuoteFollowUps, sendReminders, updateStatuses } from '../../server/reminders.mjs';
+import { removeOldLeads, sendQuoteFollowUps, sendReminders, updateStatuses } from '../../server/reminders.mjs';
 
 export const config = { schedule: '0 16 * * *' };
 
@@ -21,6 +21,7 @@ export default async () => {
   });
   // Move finished, missed and expired requests to Done automatically.
   const statuses = await updateStatuses({ db, sendMail });
+  await removeOldLeads({ db });
   console.log('[reminders] Done', { ...result, followUps, statuses });
   return new Response(null, { status: 204 });
 };

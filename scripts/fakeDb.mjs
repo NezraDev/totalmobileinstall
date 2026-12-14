@@ -15,9 +15,19 @@ export function fakeDb({ failInsert = false, failRate = false } = {}) {
     admin_invites: { revoked: false, used_at: null },
     admin_otps: { attempts: 0, used_at: null, payload: {} },
   };
+  // and=(col.gte.x,col.lte.y): only gte/lte/gt/lt, as the app uses them.
+  const rangeOk = (row, list) =>
+    list.slice(1, -1).split(',').every((part) => {
+      const [col, op, ...rest] = part.split('.');
+      const value = rest.join('.'), have = row[col];
+      if (have == null) return false;
+      return { gte: have >= value, lte: have <= value, gt: have > value, lt: have < value }[op] ?? false;
+    });
   const matches = (row, filters) =>
     Object.entries(filters).every(([col, rule]) =>
-      rule === 'is.null'
+      col === 'and'
+        ? rangeOk(row, rule)
+        : rule === 'is.null'
         ? row[col] == null
         : rule === 'not.is.null'
           ? row[col] != null

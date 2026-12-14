@@ -18,6 +18,7 @@ import {
   REQUEST_ACTION_PATH,
   requestActions,
 } from './requestActions.mjs';
+import { completeLead } from './leads.mjs';
 import { createDb, createLimiter } from './db.mjs';
 import { loadSchedule } from './schedule.mjs';
 import { readPhotos, storePhotos } from './photos.mjs';
@@ -290,6 +291,8 @@ export function createContactHandler({
         });
       }
     }
+    // The customer finished: their "Didn't finish" lead is no longer needed.
+    if (savedId) await completeLead(db, payload.lead, savedId);
     // Photos go to private storage once the request has its id.
     if (savedId && photos.list.length) {
       const paths = await storePhotos(db, savedId, photos.list);
@@ -437,6 +440,8 @@ export async function startContactServer(env = process.env) {
   const quote = createQuoteHandler({ env });
   const { createEstimateHandler } = await import('./estimate.mjs');
   const estimates = createEstimateHandler({ env });
+  const { createLeadHandler } = await import('./leads.mjs');
+  const leads = createLeadHandler({ env });
   const handle = (request, ip) => {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -447,6 +452,7 @@ export async function startContactServer(env = process.env) {
     if (path === '/api/availability') return availability(request, ip);
     if (path === '/api/quote' || path === '/api/quote/book') return quote(request, ip);
     if (path === '/api/estimate') return estimates(request, ip);
+    if (path === '/api/lead') return leads(request, ip);
     return path === '/admin' || path.startsWith('/admin/') || path.startsWith('/api/admin/')
       ? admin(request, ip)
       : contact(request, ip);

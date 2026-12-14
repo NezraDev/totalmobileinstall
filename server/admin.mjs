@@ -25,6 +25,7 @@ import {
 import { loadSchedule, saveSchedule } from './schedule.mjs';
 import { buildAppointmentEmail, buildQuoteEmail, buildRebookEmail, buildReviewEmail, UNAVAILABLE_REASONS, button as emailButton, emailShell, para as emailPara } from './appointmentEmail.mjs';
 import { checkQuote, createQuoteToken, newQuoteVersion } from './quote.mjs';
+import { LEAD_KEEP_DAYS, LEAD_SHOW_AFTER_MINUTES } from './leads.mjs';
 import { sendQuoteFollowUps, sendReminders, slotOf, updateStatuses } from './reminders.mjs';
 import {
   DEFAULT_TECHNICIANS,
@@ -513,6 +514,40 @@ export function createAdminHandler({
         createdAt: actor.created_at || null,
         lastLoginAt: actor.last_login_at || null,
       });
+
+    // "Didn't finish": customers who gave a name and phone but never sent the request.
+    if (path === '/api/admin/leads' && method === 'GET') {
+      need('requests.view');
+      const t = now();
+      const rows = await db.select(
+        'request_leads',
+        {
+          completed_at: 'is.null',
+          dismissed_at: 'is.null',
+          and: `(created_at.lte.${new Date(t - LEAD_SHOW_AFTER_MINUTES * 60_000).toISOString()},created_at.gte.${new Date(t - LEAD_KEEP_DAYS * 86_400_000).toISOString()})`,
+        },
+        { order: 'created_at.desc', limit: 50 },
+      );
+      return json(200, {
+        leads: rows.map((row) => ({
+          id: row.id,
+          full_name: row.full_name,
+          phone: row.phone,
+          location: row.location,
+          service_name: findService(row.service_id)?.name || null,
+          request_type_label: requestTypes[row.request_type] || null,
+          created_at: row.created_at,
+        })),
+      });
+    }
+    const leadMatch = path.match(/^\/api\/admin\/leads\/([^/]+)\/dismiss$/);
+    if (leadMatch && method === 'POST') {
+      need('requests.edit');
+      if (!UUID.test(leadMatch[1])) throw new HttpError(400, 'Bad id.');
+      const [row] = await db.update('request_leads', { id: `eq.${leadMatch[1]}` }, { dismissed_at: new Date(now()).toISOString() });
+      if (!row) return json(404, { error: 'Not found.' });
+      return json(200, { ok: true });
+    }
 
     if (path === '/api/admin/stats' && method === 'GET') {
       need('requests.view');

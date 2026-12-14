@@ -45,7 +45,9 @@ export async function submitContactRequest(payload, { signal } = {}) {
   }
   const values = normalizedPayload(payload);
   // Already-compressed damage photos (photoCompress.js), sent as data URLs.
-  const photos = Array.isArray(payload.photos) ? payload.photos.slice(0, 4) : [];
+  const photos = Array.isArray(payload.photos)
+    ? payload.photos.slice(0, 4)
+    : [];
   const fieldErrors = validateContactRequest(values);
   if (Object.keys(fieldErrors).length) {
     throw new ContactRequestError(
@@ -75,7 +77,20 @@ export async function submitContactRequest(payload, { signal } = {}) {
       credentials: 'omit',
       cache: 'no-store',
       signal: controller.signal,
-      body: JSON.stringify({ schemaVersion: 1, ...values, ...(photos.length ? { photos } : {}) }),
+      body: JSON.stringify({
+        schemaVersion: 1,
+        ...values,
+        ...(photos.length ? { photos } : {}),
+        // The "Didn't finish" lead this request completes.
+        ...(payload.lead?.id
+          ? {
+              lead: {
+                id: String(payload.lead.id),
+                key: String(payload.lead.key || ''),
+              },
+            }
+          : {}),
+      }),
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.accepted !== true) {

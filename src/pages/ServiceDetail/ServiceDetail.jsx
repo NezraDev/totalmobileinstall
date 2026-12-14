@@ -1,6 +1,7 @@
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { Check, ArrowUpRight } from 'lucide-react';
 import PageIntro from '../../components/ui/PageIntro';
+import QuickActions from '../../components/ui/QuickActions';
 import PageMeta from '../../components/ui/PageMeta';
 import Photo from '../../components/ui/Photo';
 import ServiceGrid from '../../components/ui/ServiceGrid';
@@ -57,7 +58,9 @@ export default function ServiceDetail() {
       <PageIntro
         title={`${service.name} in New Orleans`}
         description={service.unavailable ? ui.notAvailable : service.short}
-      ></PageIntro>
+      >
+        {!service.unavailable && <QuickActions />}
+      </PageIntro>
       <section className="section page-section">
         <div className="container split">
           <Photo

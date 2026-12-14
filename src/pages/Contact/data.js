@@ -23,20 +23,14 @@ export const data = {
   actions: [
     {
       id: 'book',
-      title: 'Book service',
-      text: 'Request a visit at your home or work. Pick a day and time, or tell us it’s urgent.',
-      href: '/book-service#type=appointment',
+      title: 'Request a quote',
+      text: 'Tell us about the damage and your vehicle. We send your price, then you book a day and time.',
+      href: '/book-service',
       primary: true,
     },
     {
-      id: 'quote',
-      title: 'Get an exact quote',
-      text: 'Send your vehicle and damage details. Our team emails your price, then you book online.',
-      href: '/book-service#type=quotation',
-    },
-    {
       id: 'estimate',
-      title: 'Instant estimate',
+      title: 'Instant Quote',
       text: 'Use our online price tool to see a price right away.',
       href: '/instant-quote',
     },
@@ -51,7 +45,8 @@ export const data = {
   mapHeading: 'Our 40-mile mobile service area',
   nextHeading: 'What happens after you send a request',
   next: [
-    'Choose the request type that fits. Book an appointment lets you pick a day and time window. Urgent / rush service tells the team the car cannot wait. Exact quote from our team asks for pricing first, and you book from the quote email. Instant estimate shows a price right away in our online tool.',
+    'Request a quote: the team sends your price by email. Once you agree on it, you book your day and time from that email. Want a price right away? Instant Quote shows one in our online tool, or call our team.',
+    'When you book from the quote email, you choose a day and a time window that is still open. The team confirms the visit and sends a reminder the day before, so you know when the technician will arrive at your home or work.',
     'If you add your email, you get a copy of the request right away. The copy has two buttons. Urgent alerts the team that you need help now. Quotation or Inquiry asks for pricing first.',
     `You can also email quotes@totalmobileglass.com with your vehicle details and the damaged glass. The team answers during business hours: ${business.opening.dayText}, ${business.opening.timeText}. If you write outside those hours, we reply on the next working day.`,
     'If the team has not replied within 30 minutes to an hour, call 1-504-207-7742. A request is not a confirmed appointment until the team confirms the time and place with you.',

@@ -291,6 +291,7 @@ ${label('6-digit code', `<input class="${codeInput}" id="invite-code" inputmode=
 <div class="${C.card} overflow-hidden"><div class="flex items-center justify-between gap-3 px-5 pt-5 pb-4"><div><h3 class="font-display text-base font-semibold">Needs attention</h3><p class="text-[13px] text-muted">Newest requests still marked New.</p></div><button class="${C.secondary} ${C.small}" data-goto="new">View all</button></div><div class="divide-y divide-line border-t border-line" id="attention"></div></div>
 <div class="${C.card} p-5"><h3 class="font-display text-base font-semibold">Pipeline</h3><p class="text-[13px] text-muted">Where every request stands.</p><div class="mt-5 flex h-3 overflow-hidden rounded-full bg-canvas" id="pipeline-bar"></div><ul class="mt-4 space-y-0.5" id="pipeline"></ul></div>
 </div>
+<div class="${C.card} mt-6 overflow-hidden" id="leads-card" hidden><div class="px-5 pt-5 pb-4"><h3 class="font-display text-base font-semibold">Didn't finish</h3><p class="text-[13px] text-muted">Started the request form and left after giving a name and phone. Call them while they're still interested.</p></div><div class="divide-y divide-line border-t border-line" id="leads"></div></div>
 <div class="mt-6 grid gap-6 xl:grid-cols-2">
 <div class="${C.card} p-5"><h3 class="font-display text-base font-semibold">Quotes</h3><p class="text-[13px] text-muted">Quotes sent from this page, all time.</p><div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4" id="quote-stats"></div><p class="mt-4 text-sm text-muted" id="quote-value"></p></div>
 <div class="${C.card} p-5"><h3 class="font-display text-base font-semibold">How customers found you</h3><p class="text-[13px] text-muted">From the optional question on the request form.</p><ul class="mt-4 space-y-3" id="sources"></ul></div>
@@ -731,8 +732,26 @@ $('invite-verify').onclick=function(){var b0=this;busy(b0,true);$('invite-error'
 
 // ---- stats, inbox and auto-refresh ----
 function buildStatusNav(){var box=$('nav-statuses');box.textContent='';STATUSES.forEach(function(s){var b=el('button',{class:C.navItem,'data-nav':'requests','data-status':s,id:'nav-status-'+s},[el('span',{class:C.navDot+' '+C.bar[s]}),el('span',{text:label(s)}),el('span',{class:s==='new'?C.navCountHot:C.navCount,'data-count':s,hidden:''})]);b.onclick=function(){go('requests',s)};box.appendChild(b)})}
+function loadLeads(){
+  if(!can('requests.view'))return;
+  api('/api/admin/leads').then(function(b){
+    var card=$('leads-card'),box=$('leads');if(!b.leads){card.hidden=true;return}
+    box.textContent='';card.hidden=!b.leads.length;
+    b.leads.forEach(function(l){
+      var call=el('a',{class:C.secondary+' '+C.small,href:'tel:'+String(l.phone).split('').filter(function(ch){return '0123456789+'.indexOf(ch)>=0}).join('')},[el('span',{html:ICON.phone}),'Call']);
+      var kids=[call];
+      if(can('requests.edit')){var x=el('button',{type:'button',class:C.secondary+' '+C.small,text:'Dismiss','aria-label':'Dismiss '+l.full_name});
+        x.onclick=function(){busy(x,true);api('/api/admin/leads/'+l.id+'/dismiss','POST',{}).then(function(res){busy(x,false);if(res.ok){toast(l.full_name+' dismissed');loadLeads()}else toast(res.error||'Could not dismiss',true)})};kids.push(x)}
+      box.appendChild(el('div',{class:'flex flex-wrap items-center gap-3 px-5 py-3.5'},[
+        el('span',{class:C.avatar+' size-9 text-xs',text:initials(l.full_name)}),
+        el('span',{class:'min-w-0 flex-1'},[el('span',{class:'block truncate text-sm font-semibold',text:l.full_name+' · '+l.phone}),
+          el('span',{class:'block truncate text-[13px] text-muted',text:[l.service_name,l.location,ago(l.created_at)].filter(Boolean).join(' · ')})]),
+        el('span',{class:'flex shrink-0 gap-2'},kids)]))});
+  });
+}
 function loadStats(){
   if(!can('requests.view'))return;
+  loadLeads();
   api('/api/admin/stats').then(function(b){
     if(b.status===401)return start();
     if(!b.counts)return;stats=b;

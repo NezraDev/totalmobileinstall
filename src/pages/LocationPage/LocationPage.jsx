@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowUpRight } from 'lucide-react';
 import PageIntro from '../../components/ui/PageIntro';
 import PageMeta from '../../components/ui/PageMeta';
+import QuickActions from '../../components/ui/QuickActions';
 import Photo from '../../components/ui/Photo';
 import { locations, locationPath } from '../../content/locations';
 import NotFound from '../NotFound/NotFound';
@@ -15,7 +16,9 @@ export default function LocationPage() {
   return (
     <>
       <PageMeta {...page.seo} />
-      <PageIntro title={page.title} description={page.description}></PageIntro>
+      <PageIntro title={page.title} description={page.description}>
+        <QuickActions />
+      </PageIntro>
       <section className="section page-section">
         <div className="container split">
           <div className="split-copy">

@@ -25,6 +25,16 @@ export default function Header() {
         <Link to="/" className="brand" aria-label={`${business.name} home`}>
           <Brand />
         </Link>
+        {/* Phones: the quote button stays in reach without opening the menu. */}
+        {/* Not on the booking pages: Next and Send are the only red buttons there. */}
+        {![ui.quoteHref, '/book-service', '/book-appointment'].includes(pathname) && (
+          <Link
+            className="button button-primary header-quote"
+            to={ui.quoteHref}
+          >
+            {ui.quote}
+          </Link>
+        )}
         <button
           id="menu-toggle"
           className="menu-toggle"
@@ -45,11 +55,8 @@ export default function Header() {
               {n.label}
             </NavLink>
           ))}
-          <Link
-            className="button button-primary nav-book"
-            to="/book-service"
-          >
-            {ui.book}
+          <Link className="button button-primary nav-book" to={ui.quoteHref}>
+            {ui.quote}
             <ArrowUpRight size={16} />
           </Link>
         </nav>

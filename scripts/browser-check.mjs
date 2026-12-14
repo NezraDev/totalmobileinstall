@@ -354,13 +354,12 @@ assert.equal(await desktop.locator('select[name="vehicleMake"]').count(), 1);
 assert.equal(await desktop.locator('select[name="area"]').count(), 1);
 assert.equal(await desktop.getByLabel('Detailing service').count(), 0);
 assert.equal(await desktop.getByLabel('Preferred service mode').count(), 0);
-// Request types, most common first; the instant estimate (Omega) is last.
-assert.deepEqual(
-  await desktop.locator('input[name="requestType"]').evaluateAll((els) => els.map((e) => e.value)),
-  ['appointment', 'urgent', 'quotation', 'estimate'],
-);
-assert.ok(await desktop.getByLabel('Street address or ZIP code').isVisible());
-assert.ok(await desktop.getByLabel('City or neighborhood').isVisible());
+// No request-type question: the form books an appointment.
+assert.equal(await desktop.locator('input[name="requestType"]').count(), 0);
+// Fast form: step 1 asks only what's needed; contact and place come on step 2.
+assert.match(await desktop.locator('.form-steps, form').first().innerText(), /Step 1 of 3/);
+assert.equal(await desktop.getByLabel('Street address or ZIP code').isVisible(), false);
+assert.equal(await desktop.getByLabel('Full name').isVisible(), false);
 await desktop.goto(`${baseUrl}/book-service?service=window-tinting&mode=shop`, {
   waitUntil: 'networkidle',
 });

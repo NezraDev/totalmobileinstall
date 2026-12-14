@@ -39,22 +39,13 @@ export default function InstantQuote() {
           <div className="quote-card omega-next">
             <h2>Happy with your estimate?</h2>
             <p>
-              Book your mobile appointment, or ask our team for an exact quote.
-              Your estimate is confirmed before any work.
+              Ask our team for your exact quote. Once you agree on the price,
+              you book your day and time from the quote email.
             </p>
             <div className="omega-actions">
-              <Link
-                className="button button-primary"
-                to="/book-service#type=appointment"
-              >
-                Book my appointment{' '}
+              <Link className="button button-primary" to="/book-service">
+                Request my exact quote{' '}
                 <ArrowUpRight size={18} aria-hidden="true" />
-              </Link>
-              <Link
-                className="button button-secondary"
-                to="/book-service#type=quotation"
-              >
-                Get an exact quote
               </Link>
             </div>
           </div>
